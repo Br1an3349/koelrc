@@ -110,7 +110,8 @@ api_key_env = "<存放 key 的环境变量名>"
 ```
 
 - key 不要写进配置文件。用环境变量，或用 `api_key_file` 指向一个只有用户能读的文件。不要把 key 打印到输出里，也不要提交到任何仓库。
-- 本机的 OpenAI 兼容服务不需要 key 时，两个 key 项都不写，并填 `base_url`。
+- 不需要 key 的 OpenAI 兼容服务（本机或局域网里的模型服务）：两个 key 项都不写，并填 `base_url`。地址不是本机回环地址时，`doctor` 会给一条 `warn` 提醒确认它确实免 key。
+- 两个 key 项都不写时，SDK 会用它默认的环境变量（`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`）里的 key，不管 `base_url` 指向哪里。这个 key 要发给非官方地址时，`doctor` 会给一条 `warn` 并写明发给谁。接第三方服务时，建议把 `api_key_env` 写明。
 - 可以配多个后端，`[proofread] chain` 决定顺序：第一个是主后端，其余在它拒答、出错或没有 key 时依次接手。
 - 配置写错时，各命令会打印「配置错误：…」并以退出码 2 结束，信息里会说是哪一项。
 

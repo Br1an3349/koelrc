@@ -161,6 +161,8 @@ def check_proofread(rep: Report, test_backend: bool = False) -> bool:
         where = f"[backend.{name}] {bc.protocol} / {bc.model}" + (f" @ {bc.base_url}" if bc.base_url else "")
         info = dict(backend=name, protocol=bc.protocol, model=bc.model, base_url=bc.base_url or None)
         sdk = _has(bc.protocol)
+        # 写了 base_url 且不是本机回环地址：key 会离开这台机器发给它，下面按这个判断要不要提醒
+        remote = _redact_url(bc.base_url) if bc.base_url and not P.is_loopback(bc.base_url) else ""
         ok &= rep.add(f"proofread.backend.{name}.sdk", G, OK if sdk else FAIL, f"{where}：Python 包 {bc.protocol}",
                       "已装" if sdk else "没装", f"在 koelrc 所在的环境里运行 pip install {bc.protocol}",
                       package=bc.protocol, **info)
@@ -179,18 +181,34 @@ def check_proofread(rep: Report, test_backend: bool = False) -> bool:
                 src = f"文件 {bc.api_key_file}"
             else:
                 src = "环境变量 OPENAI_API_KEY"
-            rep.add(f"proofread.backend.{name}.key", G, OK, f"{where}：API key", f"已取到（来自{src}）", **info)
+            if src == "环境变量 OPENAI_API_KEY" and not bc.api_key_env and remote:
+                # 没写 key 来源时 SDK 用默认环境变量里的 key，不管 base_url 指向谁
+                rep.add(f"proofread.backend.{name}.key", G, WARN, f"{where}：API key",
+                        f"配置里没写 api_key_env / api_key_file，环境变量 OPENAI_API_KEY 里的 key 会发给 {remote}",
+                        f"这个 key 就是给它用的：在 [backend.{name}] 里写明 api_key_env = \"OPENAI_API_KEY\"；"
+                        "不是的话，把它自己的 key 放进另一个环境变量并写到 api_key_env",
+                        key_source="env:OPENAI_API_KEY", sent_to=remote, **info)
+            else:
+                rep.add(f"proofread.backend.{name}.key", G, OK, f"{where}：API key", f"已取到（来自{src}）", **info)
         elif bc.protocol == "anthropic":
-            rep.add(f"proofread.backend.{name}.key", G, WARN, f"{where}：API key",
-                    "配置里没写 api_key_env / api_key_file，交给 anthropic SDK 自己找凭据，doctor 不联网，确认不了能不能用",
+            msg = "配置里没写 api_key_env / api_key_file，交给 anthropic SDK 自己找凭据，doctor 不联网，确认不了能不能用"
+            leak = remote and any(os.environ.get(v, "").strip() for v in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
+            if leak:
+                msg += f"；环境变量 ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN 里的凭据会发给 {remote}"
+            rep.add(f"proofread.backend.{name}.key", G, WARN, f"{where}：API key", msg,
                     "确认设了 ANTHROPIC_API_KEY 环境变量或运行过 ant auth login；或在配置里写 api_key_env；"
-                    "也可以运行 koelrc doctor --test-backend 实测", **info)
+                    "也可以运行 koelrc doctor --test-backend 实测", **({"sent_to": remote} if leak else {}), **info)
         elif P.is_loopback(bc.base_url):
             rep.add(f"proofread.backend.{name}.key", G, OK, f"{where}：API key", "不需要（本地服务）", **info)
+        elif bc.base_url:
+            rep.add(f"proofread.backend.{name}.key", G, WARN, f"{where}：API key",
+                    "没配 key，按免 key 的服务处理（请求里带一个占位 key）",
+                    "局域网里免 key 的模型服务不用管；如果它是要 key 的云端服务，在配置里写 api_key_env，不然请求会被它拒绝",
+                    keyless=True, **info)
         else:
             rep.add(f"proofread.backend.{name}.key", G, WARN, f"{where}：API key",
                     "取不到（配置里没写 api_key_env / api_key_file，环境变量 OPENAI_API_KEY 也是空的），这个后端运行时会被跳过",
-                    "在配置里写 api_key_env（或设好环境变量 OPENAI_API_KEY）；如果是本机免 key 服务，把 base_url 写成 http://127.0.0.1:端口/v1",
+                    "在配置里写 api_key_env（或设好环境变量 OPENAI_API_KEY）；如果是免 key 的本地服务，在配置里写上它的 base_url",
                     api_key_env="OPENAI_API_KEY", api_key_file=None, **info)
             continue
         # 配置里没写 base_url 时，SDK 会用环境变量里的地址。从 agent 的终端里运行时，这个变量常被别的工具设过

@@ -374,3 +374,54 @@ def test_series_name_allows_dots_and_colons_but_not_paths():
     if os.name == "nt":
         with pytest.raises(ConfigError):
             G._check_series("C:x")
+
+
+def test_doctor_warns_where_keys_go(tmp_path, monkeypatch, capsys):
+    """没写 key 来源时：局域网免 key 服务照常能用但给提醒；默认环境变量里的 key 要发给非官方地址时，写明发给谁。"""
+    from koelrc import doctor
+    use_cfg(tmp_path, monkeypatch, """[proofread]
+chain = ["lan", "relay", "off", "ant"]
+[backend.lan]
+protocol = "openai"
+model = "m"
+base_url = "http://192.168.1.20:8080/v1"
+[backend.relay]
+protocol = "openai"
+model = "m"
+base_url = "https://user:pw@relay.example/v1?t=1"
+[backend.off]
+protocol = "openai"
+model = "m"
+[backend.ant]
+protocol = "anthropic"
+model = "m"
+base_url = "https://relay.example/anthropic"
+""")
+    for v in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setattr(P.Backend, "_make", lambda self: (_ for _ in ()).throw(AssertionError("no client")))
+
+    def rows():
+        rep = doctor.Report()
+        doctor.check_proofread(rep)
+        capsys.readouterr()
+        return {c["id"]: c for c in rep.checks}
+
+    r = rows()
+    lan = r["proofread.backend.lan.key"]
+    assert lan["status"] == "warn" and "免 key" in lan["message"] and lan["data"]["keyless"] is True
+    assert r["proofread.backend.relay.key"]["data"].get("keyless") is True
+    assert "会被跳过" in r["proofread.backend.off.key"]["message"]   # 官方地址没有 key：不能用
+    assert "发给" not in r["proofread.backend.ant.key"]["message"]
+    assert r["proofread.usable"]["data"]["usable"] == ["lan", "relay", "ant"]
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    r = rows()
+    relay = r["proofread.backend.relay.key"]
+    assert relay["status"] == "warn" and relay["data"]["sent_to"] == "https://relay.example"
+    assert "OPENAI_API_KEY 里的 key 会发给 https://relay.example" in relay["message"] and "pw" not in relay["message"]
+    assert r["proofread.backend.lan.key"]["data"]["sent_to"] == "http://192.168.1.20:8080"
+    assert r["proofread.backend.off.key"]["status"] == "ok"           # 官方地址用默认环境变量：正常
+    assert r["proofread.backend.ant.key"]["data"]["sent_to"] == "https://relay.example"
+    assert "sk-" not in json.dumps(list(r.values()), ensure_ascii=False)

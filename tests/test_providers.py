@@ -725,8 +725,12 @@ def test_real_openai_sdk_request_and_parse(monkeypatch):
             "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12}})
     _with_transport(monkeypatch, openai, "OpenAI", handler)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    with pytest.raises(P.Unavailable):
-        P.Backend(conf(name="rem", protocol="openai", base_url="http://mock.invalid/v1")).complete("SYS", "USER")
+    with pytest.raises(P.Unavailable):  # 没写 base_url 就是官方地址：没有 key 不发请求
+        P.Backend(conf(name="off", protocol="openai")).complete("SYS", "USER")
+    assert sent == []
+    # 写了 base_url 又没配 key：不管是不是本机地址，都按免 key 的服务处理，带占位 key 发出去
+    assert P.Backend(conf(name="lan", protocol="openai", base_url="http://192.168.1.20:9/v1")).complete("S", "U") == "[ok]"
+    assert sent.pop()[1] == "Bearer no-key"
     b = P.Backend(conf(name="loc", protocol="openai", base_url="http://127.0.0.1:9/v1", effort="low",
                        json_schema=True, extra_body={"chat_template_kwargs": {"enable_thinking": False}}))
     assert b.complete("SYS", "USER", targets=[3, 4]) == "[ok]"

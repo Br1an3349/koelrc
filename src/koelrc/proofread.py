@@ -134,7 +134,8 @@ _MODERATION = re.compile(r"sensitive|moderation|content.?filter|policy|敏感|�
 
 
 def is_loopback(url: str) -> bool:
-    """base_url 是否指向本机回环地址（127.0.0.1 / localhost / ::1）：只有本机服务才允许免 API key。"""
+    """base_url 是否指向本机回环地址（127.0.0.1 / localhost / ::1）。只给 doctor 用：决定免 key、
+    或把默认环境变量里的 key 发过去这两种情况要不要提醒。运行时不按它拦。"""
     if not (url or "").strip():
         return False
     from urllib.parse import urlsplit
@@ -214,8 +215,9 @@ class Backend:
                 return sdk.Anthropic(**kw, **({"api_key": key} if key else {}))
             if key:
                 kw["api_key"] = key
-            elif is_loopback(c.base_url):
-                # 本机回环服务免 key，但 openai SDK 不接受空 key：给个占位（不校验 key 的本地服务会忽略它）
+            elif c.base_url:
+                # 写了 base_url 又没配 key：按免 key 的服务处理（本机或局域网里的模型服务）。openai SDK 不接受空 key，
+                # 给个占位，不校验 key 的服务会忽略它。没写 base_url 就是官方地址，必须有 key，交给 SDK 报错
                 kw["api_key"] = "no-key"
             return sdk.OpenAI(timeout=OPENAI_TIMEOUT, **kw)
         except Exception as e:  # noqa: BLE001  凭据/参数有问题：这个后端整体不可用
@@ -409,7 +411,7 @@ def preflight(primary: str | None = None) -> str:
     for b in backs:
         try:
             k = b.key()
-            if b.conf.protocol == "openai" and not k and not is_loopback(b.conf.base_url):
+            if b.conf.protocol == "openai" and not k and not b.conf.base_url:  # 官方地址必须有 key
                 raise Unavailable(f"{b.name}: 没有 API key（配置里没写 api_key_env / api_key_file，"
                                   "环境变量 OPENAI_API_KEY 也是空的）")
             return backs[0].name
