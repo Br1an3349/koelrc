@@ -133,6 +133,18 @@ OPENAI_TIMEOUT = 1800.0  # openai 协议不流式：读超时要盖住整段生�
 _MODERATION = re.compile(r"sensitive|moderation|content.?filter|policy|敏感|违规", re.I)
 
 
+def is_loopback(url: str) -> bool:
+    """base_url 是否指向本机回环地址（127.0.0.1 / localhost / ::1）：只有本机服务才允许免 API key。"""
+    if not (url or "").strip():
+        return False
+    from urllib.parse import urlsplit
+    try:
+        host = (urlsplit(url.strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
 def _sdk(protocol: str):
     """按协议 import 官方 SDK（放在函数里：没装也不影响其他功能）。"""
     try:
@@ -167,6 +179,8 @@ class Backend:
             where = "、".join(x for x in (c.api_key_env and f"环境变量 {c.api_key_env}",
                                           c.api_key_file and f"文件 {c.api_key_file}") if x)
             raise Unavailable(f"{self.name}: 没有 API key（{where} 都是空的）")
+        if c.protocol == "openai":
+            return os.environ.get("OPENAI_API_KEY", "").strip() or None
         return None
 
     def available(self) -> bool:
@@ -198,8 +212,12 @@ class Backend:
         try:
             if c.protocol == "anthropic":
                 return sdk.Anthropic(**kw, **({"api_key": key} if key else {}))
-            # 本地服务不要 key，但 openai SDK 不接受空 key：给个占位（不校验 key 的服务会忽略它）
-            return sdk.OpenAI(api_key=key or "no-key", timeout=OPENAI_TIMEOUT, **kw)
+            if key:
+                kw["api_key"] = key
+            elif is_loopback(c.base_url):
+                # 本机回环服务免 key，但 openai SDK 不接受空 key：给个占位（不校验 key 的本地服务会忽略它）
+                kw["api_key"] = "no-key"
+            return sdk.OpenAI(timeout=OPENAI_TIMEOUT, **kw)
         except Exception as e:  # noqa: BLE001  凭据/参数有问题：这个后端整体不可用
             raise Unavailable(f"{self.name}: 创建 {c.protocol} 客户端失败：{e}"[:300]) from e
 
@@ -353,10 +371,6 @@ def _registry() -> tuple[C.Config, dict[str, Backend]]:
         return _reg["cfg"], _reg["backends"]
 
 
-def _example() -> str:
-    return os.path.abspath(C.__file__)
-
-
 def not_configured() -> str:
     return ("还没有配置校对模型（云端或本地的大模型），koelrc 没法校对和翻译字幕。\n"
             "新建一个配置文件，放在下面任一位置：\n"
@@ -394,7 +408,10 @@ def preflight(primary: str | None = None) -> str:
     miss = []
     for b in backs:
         try:
-            b.key()
+            k = b.key()
+            if b.conf.protocol == "openai" and not k and not is_loopback(b.conf.base_url):
+                raise Unavailable(f"{b.name}: 没有 API key（配置里没写 api_key_env / api_key_file，"
+                                  "环境变量 OPENAI_API_KEY 也是空的）")
             return backs[0].name
         except Unavailable as e:
             miss.append(f"  - {e}")
@@ -403,7 +420,6 @@ def preflight(primary: str | None = None) -> str:
 
 
 # ---------------------------------------------------------------- prompt
-# TODO(next-session): allow customizing SYSTEM prompt via external template or config
 SYSTEM = """你是日语音频作品（广播剧、角色独白、情景音频等）的字幕校对兼译者。你的工作是忠实地校对并翻译台词，不增删、不篡改原意。
 
 输入是语音识别（ASR）的结果，每行有：行号 i、开始时间 t、ASR 原文 asr、规则修正后的文本 ja（只有和 asr 不同时才给）、平假名读音 kana。ASR 常见错误：同音字写错、角色名/专名写成别的字、口语助词或拟声词被写成无关的词、句子被切断在两行之间。读音 kana 是按 ASR 原文生成的，只反映 ASR 听到的音，可以用来判断同音误写。
@@ -813,22 +829,36 @@ def batch_requests(jobs: list[dict], backend: Backend, kana: bool = False,
     return reqs
 
 
-def run_batch(reqs: list[dict], state_path: str, backend: Backend) -> dict[str, str | None]:
+def batch_requests_hash(reqs: list[dict]) -> str:
+    """整批请求的确定性 SHA-256（按 custom_id 排序，顺序无关）：输入、提示词或模型一变就换新批次。"""
+    import hashlib
+    canon = sorted(reqs, key=lambda r: r.get("custom_id", ""))
+    raw = json.dumps(canon, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def run_batch(reqs: list[dict], state_path: str, backend: Backend, *,
+              force: bool = False) -> dict[str, str | None]:
     """用 backend 提交（或续接 state_path 里已提交的）批次，等它结束，返回 {custom_id: 正文 | None}。
 
     None = 该条失败/过期，调用方走同步链路；被拒的条目返回 REFUSED_MARK 开头的文字（跳过同步主后端，直接兜底）。
-    state_path 记批次 ID 和后端名，进程中断后重跑会续接，不重复花钱。
+    state_path 记批次 ID、后端名和 requests_hash，中断后以相同请求重跑会续接，跑完消费结果后清理 state_path。
     """
     _need_batch(backend)
     tag = backend.name + BATCH_SUFFIX
     st = {}
-    if os.path.isfile(state_path):
-        with open(state_path, encoding="utf-8") as f:
-            st = json.load(f)
+    if not force and os.path.isfile(state_path):
+        try:
+            with open(state_path, encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            st = {}
     ids = sorted(r["custom_id"] for r in reqs)
-    if st.get("custom_ids") != ids or not st.get("batch_id") or st.get("backend", backend.name) != backend.name:
+    rhash = batch_requests_hash(reqs)
+    if (force or not st.get("batch_id") or st.get("backend") != backend.name
+            or st.get("requests_hash") != rhash):
         b = backend._run(lambda cl: cl.messages.batches.create(requests=reqs))
-        st = {"batch_id": b.id, "backend": backend.name, "custom_ids": ids,
+        st = {"batch_id": b.id, "backend": backend.name, "custom_ids": ids, "requests_hash": rhash,
               "submitted_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
         os.makedirs(os.path.dirname(state_path) or ".", exist_ok=True)
         with open(state_path, "w", encoding="utf-8") as f:
@@ -855,6 +885,11 @@ def run_batch(reqs: list[dict], state_path: str, backend: Backend) -> dict[str, 
             out[row.custom_id] = REFUSED_MARK + str(e)  # 标记 batch 被拒，交给兜底链
         except (TechFail, RuntimeError):
             out[row.custom_id] = None
+    try:
+        if os.path.isfile(state_path):
+            os.remove(state_path)
+    except OSError:
+        pass
     return out
 
 

@@ -14,7 +14,8 @@ def test_clean_rules():
     assert rules == ["R1_blacklist", "R5_low_conf", "R6_non_japanese", None,
                      "R3_adjacent_dup", "R3_adjacent_dup", None, "R6_non_japanese"]
     assert ls[3]["end"] == 6 and ls[3]["merged_from"] == ["t1-0004", "t1-0005"]
-    assert "おやすみなさい" in clean.review_md("x", ls) or True
+    rev = clean.review_md("x", ls)
+    assert "ご視聴ありがとうございました" in rev and "おやすみなさい" not in rev
 
 
 def test_two_dups_not_merged():

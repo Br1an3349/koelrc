@@ -70,6 +70,15 @@ def read_galtransl(path: str, source: str = "community") -> dict[str, Entry]:
     return out
 
 
+def _check_series(series: str) -> str:
+    s = series.strip()
+    if not s or "/" in s or "\\" in s or ":" in s or ".." in s or s == ".":
+        from .config import ConfigError
+        raise ConfigError(f"系列名 {series!r} 不合法：不能包含路径分隔符（/ 或 \\）、冒号或 '..'。"
+                          "请只写系列本身的名字（对应 glossary/series/<系列名>.tsv）。")
+    return s
+
+
 def load(work_tsv: str | None = None, series: str | None = None, community: bool = True) -> dict[str, Entry]:
     gl: dict[str, Entry] = {}
     if community:
@@ -78,7 +87,8 @@ def load(work_tsv: str | None = None, series: str | None = None, community: bool
     user = read_tsv(global_tsv(), default_source="user")
     gl.update({k: v for k, v in user.items() if v.source != "user"})
     if series:
-        gl.update(read_tsv(os.path.join(series_dir(), f"{series}.tsv"), default_source="series"))
+        s_name = _check_series(series)
+        gl.update(read_tsv(os.path.join(series_dir(), f"{s_name}.tsv"), default_source="series"))
     if work_tsv:
         gl.update(read_tsv(work_tsv, default_source="work"))
     for k, v in user.items():
@@ -150,7 +160,8 @@ def read_context(work: str) -> tuple[str, str | None]:
     for k, ln in enumerate(lines[:SERIES_SCAN]):
         m = _SERIES.match(ln)
         if m:
-            series = m.group(1) or None
+            raw_s = m.group(1).strip()
+            series = _check_series(raw_s) if raw_s else None
             del lines[k]
             break
     return "\n".join(lines).strip(), series

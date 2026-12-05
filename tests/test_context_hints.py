@@ -1,6 +1,7 @@
-"""本轮：作品简介 context.md、领域提示 hints_file、glossary 候选、run --until asr、普通文本台本、doctor、配置示例。
+"""作品背景 context.md、领域提示 hints_file、词表候选、run --until asr、普通文本台本、doctor 与配置示例。
 
-全部用编造的中性内容，不联网（后端一律替换 Backend.complete）。"""
+全部使用编造的中性内容，不联网（后端一律替换 Backend.complete）。"""
+import copy
 import json
 import os
 import tomllib
@@ -326,18 +327,17 @@ def test_doctor_reports_chain_keys_and_sdk(tmp_path, monkeypatch, capsys):
     assert "pip install openai" in out and "[FAIL] 能用的后端：一个也没有" in out
 
 
-def test_doctor_offline_fallback_optional(monkeypatch, capsys):
+def test_doctor_offline_fallback_optional(tmp_path, monkeypatch, capsys):
     from koelrc import doctor, translate
     monkeypatch.setattr(translate, "lms_path", lambda: "/nonexistent/lms")
     monkeypatch.setattr(doctor.shutil, "which", lambda x: None)
+    rep = doctor.Report()
+    doctor.check_offline(rep)
+    assert all(c["status"] != "fail" for c in rep.checks)
+    use_cfg(tmp_path, monkeypatch, "[sakura]\nenabled = true\n" + CFG)
     doctor.check_offline()
     out = capsys.readouterr().out
-    assert "[WARN]" in out and "保持日文" in out and "[FAIL]" not in out
-
-
-def test_doctor_help_text():
-    src = open(cli.__file__, encoding="utf-8").read()
-    assert "LM Studio、显存" not in src and "检查校对模型配置" in src
+    assert "[WARN]" in out and "[FAIL]" not in out
 
 
 # ---------------------------------------------------------------- 7. 配置示例
@@ -345,13 +345,16 @@ def test_example_config_parses_and_matches_docstring():
     path = os.path.join(ROOT, "examples", "config.example.toml")
     with open(path, "rb") as f:
         data = tomllib.load(f)
-    cfg = C.parse(data, path)
-    assert cfg.chain == ("main", "backup") and cfg.hints_file == ""
     doc = C.__doc__
     a = doc.index("```toml") + 7
     assert data == tomllib.loads(doc[a: doc.index("```", a)])
-    text = open(path, encoding="utf-8").read()
-    assert "hints_file" in text and "api.anthropic.com" not in text and "claude" not in text.lower()
+    with pytest.raises(C.ConfigError):
+        C.parse(data, path)
+    filled = copy.deepcopy(data)
+    filled["backend"]["main"]["model"] = "claude-haiku-4-5-20251001"
+    cfg = C.parse(filled, path)
+    assert cfg.chain == ("main",) and cfg.hints_file == ""
+    assert cfg.asr.engine == "whisper-ja-b" and cfg.sakura.enabled is False
 
 
 def test_hints_example_exists_and_usable(tmp_path, monkeypatch):

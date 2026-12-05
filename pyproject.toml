@@ -34,7 +34,11 @@ asr = [
 # Kana readings: `koelrc run --kana` and the reading-CER metric in `koelrc eval`. Off by default:
 # an ablation showed no measurable benefit for proofreading. pykakasi is GPL-3.0-or-later.
 kana = ["pykakasi>=2.3"]
-dev = ["pytest>=9", "pykakasi>=2.3"]
+dev = ["pytest>=9", "pykakasi>=2.3", "numpy>=2"]
+
+[project.urls]
+Repository = "https://github.com/Br1an3349/koelrc"
+Issues = "https://github.com/Br1an3349/koelrc/issues"
 
 [project.scripts]
 koelrc = "koelrc.cli:main"

@@ -18,12 +18,12 @@ koelrc doctor --json
 
 下面几件事你不能替用户决定：
 
-1. **是否使用默认识别模型。** 它的上游没有声明任何许可协议（见第 4 节）。向用户说明这一点，由用户决定。
+1. **是否使用默认识别模型。** 默认模型 `whisper-ja-1.5B-ct2` 的上游没有声明许可协议（见第 4 节）。向用户说明这一点；如果用户决定不用，可以在配置文件 `[asr]` 段设 `engine = "medium"` 改用 faster-whisper 的通用 medium 模型（此时 `koelrc doctor` 与 `koelrc sub` 均按 `medium` 模型工作，不需要下载 `whisper-ja-1.5B-ct2`）。
 2. **校对和翻译用哪个模型服务，key 从哪来。** koelrc 不附带、不推荐任何服务商。可以是 Anthropic 协议的服务，也可以是任何 OpenAI 兼容的服务，包括用户本机跑的模型。会产生费用的话，费用由用户承担。
 3. **音乐库在哪**，以及先处理哪一部作品。
 4. **是否接受工具往音乐库里写文件。** koelrc 只会在音频旁边新建同名 `.lrc`，或覆盖它自己上次写的；用户已有的字幕不会碰。第一次建议先只看计划（见第 7 节）。
 
-另外请向用户说明：不同服务商对内容的限制不同，校对请求可能被拒答。被拒的部分 koelrc 会换配置里的下一个后端重试，都不行就保留日文原文并在报告里列出来。koelrc 不提供、也不应被用来绕过服务商的内容审核。
+另外请向用户说明：不同服务商对内容的限制不同，校对请求可能被拒答。被拒的部分 koelrc 会换配置里的下一个后端重试，都不行就保留日文原文并在 `review.md` 里列出来。
 
 ## 3. 安装
 
@@ -60,7 +60,7 @@ pip install -e ".[asr]" -c constraints-known-good.txt
 
 | 用途 | 子目录名 | Hugging Face 仓库 | 必须有的文件 | 大小 | 许可协议 |
 |---|---|---|---|---|---|
-| 识别（默认，必需） | `whisper-ja-1.5B-ct2` | `TransWithAI/whisper-ja-1.5B-ct2` | `model.bin`、`config.json`、`tokenizer.json`、`vocabulary.json`、`preprocessor_config.json` | 约 3.1 GB | **上游没有声明**。它转换自 `efwkjn/whisper-ja-1.5B`，那边也没有声明 |
+| 识别（默认） | `whisper-ja-1.5B-ct2` | `TransWithAI/whisper-ja-1.5B-ct2` | `model.bin`、`config.json`、`tokenizer.json`、`vocabulary.json`、`preprocessor_config.json` | 约 3.1 GB | **上游没有声明**。它转换自 `efwkjn/whisper-ja-1.5B`，那边也没有声明 |
 | 人声检测（默认，必需） | `asmr-vad-onnx` | `TransWithAI/Whisper-Vad-EncDec-ASMR-onnx` | `model.onnx` | 约 0.12 GB | MIT（模型卡标注） |
 
 以上信息在 2026-12-05 核对过。用什么方式取这些文件由你决定。注意：
@@ -70,11 +70,11 @@ pip install -e ".[asr]" -c constraints-known-good.txt
 - 2026-12-05 核对的权重文件大小：`model.bin` 是 3087284237 字节，`model.onnx` 是 119137398 字节。`doctor` 会对照这两个数，对不上给 `warn`（可能下载没完成，也可能上游更新了模型）。
 - 每个文件都可以用 `https://huggingface.co/<仓库>/resolve/main/<文件名>` 直接下载，也可以用 Hugging Face 的命令行工具。
 
-用户不接受默认识别模型时：`--engine medium` 可以改用 faster-whisper 的通用 medium 模型（放在 `faster-whisper-medium` 子目录）。它不是为日语专门训练的，效果没有在这个工具里和默认模型认真比较过。
+用户不接受默认识别模型时：在配置文件的 `[asr]` 段加一行 `engine = "medium"`（单次运行也可传 `koelrc run --engine medium`），改用 faster-whisper 的通用 medium 模型（放在模型目录的 `faster-whisper-medium` 子目录下）。设好 `engine = "medium"` 后，`koelrc doctor` 会改为检查 `faster-whisper-medium` 而不再要求 `whisper-ja-1.5B-ct2`，`koelrc sub` 也会按 `medium` 运行。它不是为日语专门训练的，效果没有在这个工具里和默认模型认真比较过。
 
 ## 5. 显存和识别参数
 
-识别参数在配置文件的 `[asr]` 段，不写就是默认值（`device = "cuda"`、`compute_type = "float16"`、`batch_size = 16`）。
+识别参数在配置文件的 `[asr]` 段，不写就是默认值（`engine = "whisper-ja-b"`、`device = "cuda"`、`compute_type = "float16"`、`batch_size = 16`）。
 
 下面是实测的显存占用（RTX 5070 Ti，2026-12-05）。显存占用随作品词表里的专名变多而增加（它们会作为提示交给识别模型，最长 100 字），所以表里是词表填满时的**最坏情况**；没有词表或词表很短时会低不少，比如默认配置不带词表时只增加约 8.1 GB。「需要空闲」一列已经含 0.5 GB 余量，`doctor` 用的就是这一列：
 
@@ -118,10 +118,8 @@ api_key_env = "<存放 key 的环境变量名>"
 
 ```
 koelrc doctor                    # 不联网：配置能否解析、key 能否取到
-koelrc doctor --test-backend     # 联网：对每个后端发一条极小的测试请求，可能产生极少量费用
+koelrc doctor --test-backend     # 联网：对每个后端发一条两句日文的极小测试请求，会产生极少量 token 消耗
 ```
-
-发真实请求之前先征得用户同意。
 
 ## 7. 给一部作品做字幕
 
@@ -193,11 +191,11 @@ koelrc glossary --work "<工作目录>"             # 生成 glossary.propose.md
 
 ## 9. 离线兜底（可选）
 
-所有后端都失败的行，koelrc 可以交给本机的 Sakura 翻译模型（经 LM Studio）直接翻译。它只翻译、不校对识别错误。不装也能用，`doctor` 里对应的条目只会是 `warn`。配置在 `[sakura]` 段。
+所有后端都失败的行，koelrc 可以交给本机的 Sakura 翻译模型（经 LM Studio）直接翻译。它只翻译、不校对识别错误。配置在 `[sakura]` 段，`enabled` 默认为 `false`（关闭时 `doctor` 会跳过该项，云端后端全部失败时也不会触碰本机的 LM Studio）。
 
-要让用户知道的一点：只要本机装了 LM Studio 并且里面有配置里写的那个模型，出现所有后端都失败的行时，koelrc 就会自己启动 LM Studio 的服务并加载这个模型，这会占用显存。用户不想要这个行为的话，现在没有开关，只能把 `[sakura] model` 改成一个不存在的名字。
+只有显式设 `[sakura] enabled = true`（或在命令行指定 `--translator sakura` / `--proofread none`）时，koelrc 才会在需要时通过 `lms` 启动 LM Studio 服务并加载模型，这会占用显存。
 
-想让本地模型承担校对，更直接的做法是把本机的 OpenAI 兼容服务配成一个普通后端，放在 `chain` 的后面。
+想让本地模型一并承担校对，更直接的做法是把本机的 OpenAI 兼容服务配成一个普通后端，放在 `chain` 的后面。
 
 ## 10. 装完之后交给用户什么
 
@@ -210,4 +208,4 @@ koelrc glossary --work "<工作目录>"             # 生成 glossary.propose.md
 
 ## 11. 如果你是来改代码的
 
-开发交接文档是 `docs/DEVELOPMENT.md`。测试：`python -m pytest -q`，不联网、不需要显卡。测试和示例里只能用编造的中性内容。
+开发文档是 `docs/DEVELOPMENT.md`。测试：`python -m pytest -q`，不联网、不需要显卡。

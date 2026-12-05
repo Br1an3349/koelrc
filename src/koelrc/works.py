@@ -31,7 +31,6 @@ def data_dir() -> str:
 
 _WORK_ID = re.compile(r"(?:RJ|VJ|BJ)\d{6,8}", re.IGNORECASE)
 # 变体标记：只用于分组，不用于判断内容。顺序有意义（长的在前）。
-# TODO(next-session): externalize variant regex patterns to config
 _VARIANT = re.compile(
     r"音效较小|音效小|轻声水音版|有音效|无音效|無音效|无水音|SEなし|SEあり|SE無し|SE有り|NoSE|No SE|"
     r"左右反转|左右反転|本篇|本編|简体|繁体|簡体|繁體|MP3|WAV|FLAC|mp3|wav|flac|[·・\s_\-]")
@@ -251,7 +250,7 @@ def _save_targets(work: str, top: str, root: str, tg: list[dict]) -> None:
     if os.path.isfile(p):
         with open(p, encoding="utf-8") as f:
             old = json.load(f)
-    if old.get("root") != root:       # 旧版（音频复制进工作目录）或作品换了位置：旧记录作废
+    if old.get("root") != root or old.get("top") != top:  # 旧版（音频复制进工作目录）或作品换了位置/目录名不同：旧记录作废
         old = {"targets": []}
     new_c = {t["cluster"] for t in tg}
     keep = [o for o in old["targets"] if o["cluster"] not in new_c]

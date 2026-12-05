@@ -71,20 +71,6 @@ def score(ref_raw: str, hyp_raw: str) -> dict:
     return {"surface": cer(r, h), "reading": rd}
 
 
-def term_hits(ref_ja: str, final_lines: list[dict], terms: dict[str, str]) -> dict:
-    """专名命中：terms = {日文正确写法: 中文译法}。
-    expected = 台本里的出现次数；asr = 送翻日文里正确写法的出现次数（上限 expected）；
-    zh = 译文里中文译法的出现次数（上限 expected）。"""
-    ja = "".join(l["ja"] for l in final_lines)
-    zh = "".join(l.get("zh") or "" for l in final_lines)
-    out = {}
-    for t, z in terms.items():
-        n = ref_ja.count(t)
-        if n:
-            out[t] = {"expected": n, "asr": min(ja.count(t), n), "zh": min(zh.count(z), n), "zh_term": z}
-    return out
-
-
 def pooled(rows: list[dict], kind: str) -> dict | None:
     """kind 对应的字段在任何一轨为 None（如没装 pykakasi 的读音 CER）时返回 None。"""
     if any(r[kind] is None for r in rows):

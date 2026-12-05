@@ -1,7 +1,10 @@
 # GalTransl 社区词典（随包附带）
 
 本目录的词典文件取自 [GalTransl/GalTransl](https://github.com/GalTransl/GalTransl)，原样复制、未作修改。
-上游协议为 GPL-3.0（上游仓库根目录的 `LICENSE`），与本项目的 GPL-3.0-or-later 兼容。
+
+Copyright (c) xd2333 and GalTransl contributors
+
+上游词典协议为 GPL-3.0（见上游仓库根目录 `LICENSE`）。本项目原创代码以 `GPL-3.0-or-later` 许可，连同本目录 `GPL-3.0` 词典一起分发时，整体遵循 GNU GPL v3.0。
 
 | 本目录文件 | 上游路径 | 上游 commit | 取回日期 |
 |---|---|---|---|

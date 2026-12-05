@@ -1,4 +1,4 @@
-"""工程债务清理的回归测试：key 查找顺序、HTTP 客户端关闭、懒加载单例加锁、out/ 目录碰撞。"""
+"""密钥查找顺序、HTTP 客户端关闭、懒加载单例加锁、导出子目录去重与子进程环境测试。"""
 import json
 import os
 import threading
@@ -9,7 +9,6 @@ from koelrc import evaluate, pipeline, proofread as P, translate
 
 
 # ---------------------------------------------------------------- Backend.key
-# 现在每个后端只有一个 api_key_env + 一个 api_key_file（来自配置），原「第二个环境变量名」的测试已删。
 def _backend(tmp_path, content=None):
     from koelrc import config as C
     kf = tmp_path / "key.txt"
@@ -34,10 +33,6 @@ def test_key_missing_raises(tmp_path, monkeypatch):
     with pytest.raises(P.Unavailable):
         b.key()
     assert not b.available()
-
-
-def test_no_winreg_lookup():
-    assert not hasattr(P, "_user_env")
 
 
 # ---------------------------------------------------------------- httpx.Client 关闭
@@ -74,10 +69,6 @@ class _FakeClient:
 
     def post(self, *a, **k):
         return _Resp({"content": [{"type": "text", "text": "ok"}], "choices": [{"message": {"content": "ok"}}]})
-
-
-# 校对后端已不再用 httpx.Client（改用 SDK client：每个后端一个、长期复用），
-# 原 test_backend_send_closes_own_client_only 已删；「client 只建一次」见 test_providers.py。
 
 
 def test_translate_call_closes_own_client_only(monkeypatch):

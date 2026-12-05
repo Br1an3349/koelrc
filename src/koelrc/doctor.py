@@ -109,6 +109,24 @@ def check_paths(rep: Report) -> bool:
     return True
 
 
+def _redact_url(raw: str) -> str:
+    """只保留 scheme://host[:port]，剥掉用户信息、路径和查询串（防止反代 URL 里的私有 token 被回显）。"""
+    from urllib.parse import urlsplit
+    s = raw.strip()
+    try:
+        u = urlsplit(s)
+    except ValueError:
+        return "<invalid-url>"
+    if not u.scheme or not u.hostname:
+        return s.split("?", 1)[0].split("#", 1)[0].split("@")[-1]
+    host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
+    try:
+        port = f":{u.port}" if u.port is not None else ""
+    except ValueError:
+        port = ""
+    return f"{u.scheme}://{host}{port}"
+
+
 # ---------------------------------------------------------------- ① 校对
 @_printing
 def check_proofread(rep: Report, test_backend: bool = False) -> bool:
@@ -155,23 +173,34 @@ def check_proofread(rep: Report, test_backend: bool = False) -> bool:
                     api_key_env=bc.api_key_env or None, api_key_file=bc.api_key_file or None, **info)
             continue
         if key:
-            src = f"环境变量 {bc.api_key_env}" if bc.api_key_env and os.environ.get(bc.api_key_env, "").strip() \
-                else f"文件 {bc.api_key_file}"
+            if bc.api_key_env and os.environ.get(bc.api_key_env, "").strip():
+                src = f"环境变量 {bc.api_key_env}"
+            elif bc.api_key_file:
+                src = f"文件 {bc.api_key_file}"
+            else:
+                src = "环境变量 OPENAI_API_KEY"
             rep.add(f"proofread.backend.{name}.key", G, OK, f"{where}：API key", f"已取到（来自{src}）", **info)
         elif bc.protocol == "anthropic":
             rep.add(f"proofread.backend.{name}.key", G, WARN, f"{where}：API key",
                     "配置里没写 api_key_env / api_key_file，交给 anthropic SDK 自己找凭据，doctor 不联网，确认不了能不能用",
                     "确认设了 ANTHROPIC_API_KEY 环境变量或运行过 ant auth login；或在配置里写 api_key_env；"
                     "也可以运行 koelrc doctor --test-backend 实测", **info)
-        else:
+        elif P.is_loopback(bc.base_url):
             rep.add(f"proofread.backend.{name}.key", G, OK, f"{where}：API key", "不需要（本地服务）", **info)
+        else:
+            rep.add(f"proofread.backend.{name}.key", G, WARN, f"{where}：API key",
+                    "取不到（配置里没写 api_key_env / api_key_file，环境变量 OPENAI_API_KEY 也是空的），这个后端运行时会被跳过",
+                    "在配置里写 api_key_env（或设好环境变量 OPENAI_API_KEY）；如果是本机免 key 服务，把 base_url 写成 http://127.0.0.1:端口/v1",
+                    api_key_env="OPENAI_API_KEY", api_key_file=None, **info)
+            continue
         # 配置里没写 base_url 时，SDK 会用环境变量里的地址。从 agent 的终端里运行时，这个变量常被别的工具设过
         env_url = {"anthropic": "ANTHROPIC_BASE_URL", "openai": "OPENAI_BASE_URL"}[bc.protocol]
         if not bc.base_url and os.environ.get(env_url, "").strip():
+            safe_url = _redact_url(os.environ[env_url])
             rep.add(f"proofread.backend.{name}.base_url", G, WARN, f"{where}：接口地址",
-                    f"配置里没写 base_url，SDK 会用环境变量 {env_url} 的地址：{os.environ[env_url].strip()}",
+                    f"配置里没写 base_url，SDK 会用环境变量 {env_url} 的地址：{safe_url}",
                     f"确认这是想要的地址；不是的话在 [backend.{name}] 里写明 base_url",
-                    env=env_url, env_value=os.environ[env_url].strip(), **info)
+                    env=env_url, env_value=safe_url, **info)
         if sdk:
             usable.append(name)
     ok &= rep.add("proofread.usable", G, OK if usable else FAIL, "能用的后端", "、".join(usable) or "一个也没有",
@@ -190,17 +219,29 @@ PROBE_RESULT = {"ok": (OK, "通了"), "refused": (WARN, "拒答"), "unavailable"
 
 
 def probe_backend(b) -> tuple[str, float, str]:
-    """对一个后端发一条极小的校对请求，走和正式校对相同的调用路径（提示词、Backend.complete、解析和逐行校验）。
+    """对一个后端发一条极小的校对请求，走和正式校对相同的调用路径（提示词、配置开关、Backend.complete、解析和逐行校验）。
     返回 (结果, 用时秒, 说明)；结果是 ok / refused / unavailable / techfail。"""
+    import inspect
     from . import proofread as P
+    output, cache = P.options()
     lines = P.kana_lines([{"id": k, "start": k * 3.0, "end": k * 3.0 + 2.5, "ja": t} for k, t in enumerate(PROBE_LINES)])
     items = [dict(l, i=k) for k, l in enumerate(lines)]
     idx = [it["i"] for it in items]
-    user = P.build_user("## 作品背景\n（koelrc doctor 的连通性测试：两句编造的日常对话）", "doctor-test", items, set(idx), [])
+    ctx = "## 作品背景\n（koelrc doctor 的连通性测试：两句编造的日常对话）"
+    user = P.build_user(ctx, "doctor-test", items, set(idx), [])
+    system = P.system_for(output=output)
+    kw: dict = {"targets": idx}
+    sig_params = inspect.signature(b.complete).parameters
+    if "output" in sig_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values()):
+        kw["output"] = output
+        kw["cache_prefix"] = ctx if cache else None
     t0 = time.monotonic()
     try:
-        out = P.parse(b.complete(P.system_for(), user, targets=idx))
-        err = P.check(out, idx, list(PROBE_LINES))
+        out = P.parse(b.complete(system, user, **kw))
+        src = list(PROBE_LINES)
+        if output == "changed":
+            out = P.fill_ja(out, idx, src)
+        err = P.check(out, idx, src)
         kind, detail = ("techfail", f"回答格式不对：{err}") if err else ("ok", "")
     except P.Refused as e:
         kind, detail = "refused", str(e)
@@ -232,9 +273,10 @@ def _test_backends(rep: Report, cfg: C.Config, usable: list[str]) -> bool:
 
 
 # ---------------------------------------------------------------- ② 识别
-def _model_row(rep: Report, spec: M.ModelSpec) -> bool:
+def _model_row(rep: Report, spec: M.ModelSpec, required: bool | None = None) -> bool:
+    req = spec.required if required is None else required
     r = M.inspect(spec)
-    facts = M.facts(spec)
+    facts = {**M.facts(spec), "required": req}
     title = f"{spec.purpose} {spec.dirname}"
     if r["state"] == "ok" and r.get("size_mismatch"):
         return rep.add(f"asr.model.{spec.key}", "asr", WARN, title,
@@ -245,8 +287,9 @@ def _model_row(rep: Report, spec: M.ModelSpec) -> bool:
     if r["state"] == "ok":
         return rep.add(f"asr.model.{spec.key}", "asr", OK, title, r["path"], state="ok", missing=[],
                        weights_bytes=r["weights_bytes"], **facts)
-    if not spec.required and r["state"] == "missing_dir":
-        return rep.add(f"asr.model.{spec.key}", "asr", OK, title, "没装（可选，只有用 --engine medium 时才需要）",
+    if not req and r["state"] == "missing_dir":
+        why = "当前配置 [asr] engine = \"medium\"，不需要" if spec == M.WHISPER_JA else "可选，只有用 --engine medium 时才需要"
+        return rep.add(f"asr.model.{spec.key}", "asr", OK, title, f"没装（{why}）",
                        state="missing_dir", missing=r["missing"], installed=False, **facts)
     if r["state"] == "missing_dir":
         msg = "目录不存在"
@@ -259,7 +302,7 @@ def _model_row(rep: Report, spec: M.ModelSpec) -> bool:
     fix = "\n".join([f"把 {src} 里的文件放进 {r['path']}" + (f"（{spec.size}）" if spec.size else ""),
                      f"必需文件：{'、'.join(spec.files)}（{spec.weights} 要是真正的权重文件，不是 Git LFS 指针）",
                      f"协议：{spec.license}"])
-    st = FAIL if spec.required else WARN
+    st = FAIL if req else WARN
     return rep.add(f"asr.model.{spec.key}", "asr", st, title, msg, fix, state=r["state"], missing=r["missing"],
                    weights_bytes=r["weights_bytes"], **facts)
 
@@ -375,7 +418,7 @@ def check_asr(rep: Report) -> bool:
     d = C.AsrConf()
     is_def = s == d
     st, fix = OK, ""
-    msg = f"device = {s.device}，compute_type = {s.compute_type}，batch_size = {s.batch_size}" + \
+    msg = f"engine = {s.engine}，device = {s.device}，compute_type = {s.compute_type}，batch_size = {s.batch_size}" + \
           ("（默认）" if is_def else "（配置文件 [asr]）") + cfg_note
     if s.device == "cpu":
         st = WARN
@@ -384,16 +427,18 @@ def check_asr(rep: Report) -> bool:
         if s.compute_type == "float16":
             fix += "；留在 CPU 的话 compute_type 改成 \"int8\" 或 \"float32\"（CTranslate2 在多数 CPU 上没有高效的 float16，" \
                    "可能被自动换掉或报错，没有实测）"
-    rep.add("asr.settings", G, st, "识别参数 [asr]", msg, fix, device=s.device, compute_type=s.compute_type,
-            batch_size=s.batch_size, default=is_def)
+    rep.add("asr.settings", G, st, "识别参数 [asr]", msg, fix, engine=s.engine, device=s.device,
+            compute_type=s.compute_type, batch_size=s.batch_size, default=is_def)
     if os.name == "nt" and s.device == "cuda" and not miss:
         hit = _find_cublas()
         ok &= rep.add("asr.cublas", G, OK if hit else FAIL, "显卡运行库 cuBLAS", hit or "没找到 cublas64_*.dll，识别时会报错",
                       "在 koelrc 所在的环境里运行 pip install nvidia-cublas-cu12（装在环境里即可，koelrc 识别时会自己把它加进搜索路径）",
                       found=hit)
+    active_key = M.ENGINE_MODEL.get(s.engine, M.WHISPER_JA).key
     try:
         for spec in (M.WHISPER_JA, M.ASMR_VAD, M.MEDIUM):
-            ok &= _model_row(rep, spec)
+            req = True if spec.key == M.ASMR_VAD.key else (spec.key == active_key)
+            ok &= _model_row(rep, spec, required=req)
     except C.ConfigError as e:
         ok &= rep.add("asr.models", G, FAIL, "识别模型", "配置文件有错，读不出模型目录",
                       f"按「校对模型配置」那组的提示改好配置文件：{str(e).splitlines()[0]}")
@@ -424,12 +469,17 @@ def check_asr(rep: Report) -> bool:
 # ---------------------------------------------------------------- ③ 离线兜底
 @_printing
 def check_offline(rep: Report) -> None:
-    """离线兜底：云端全部失败的行交给本地 Sakura（LM Studio）翻译。没装不算失败。"""
+    """离线兜底：云端全部失败的行交给本地 Sakura（LM Studio）翻译。默认未启用，没装也不算失败。"""
     G = "offline"
     try:
-        lms, base, model = translate.lms_path(), translate.base_url(), translate.model_name()
+        on, lms, base, model = translate.enabled(), translate.lms_path(), translate.base_url(), translate.model_name()
     except C.ConfigError:
         rep.add("offline.config", G, WARN, "离线兜底配置", "配置文件有错，读不出 [sakura]", "按「校对模型配置」那组的提示改好配置文件")
+        return
+    if not on:
+        rep.add("offline.lms", G, OK, "离线兜底 [sakura]",
+                "未启用（默认 enabled = false，跳过检查；云端全部失败或拒答的行保持日文）",
+                enabled=False, lms=lms, base_url=base, model=model)
         return
     if not (os.path.isfile(lms) or shutil.which(lms)):
         rep.add("offline.lms", G, WARN, "LM Studio 命令行 lms",

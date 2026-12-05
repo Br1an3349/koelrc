@@ -89,3 +89,35 @@ def test_plan_exact_track_skip_unmatched():
 def test_plan_track_ambiguous_not_guessed():
     p = match.plan(["D/01 a.mp3", "D/01 b.mp3", "D/1 x.vtt"])
     assert not p.todo and len(p.unmatched) == 2
+
+
+def test_read_text_cp932_gb18030_even_bytes_and_utf16_bom(tmp_path):
+    ja_line = "お帰りなさい、先輩！今日もいい天気ですね。"
+    ja_srt = f"1\r\n00:00:01,000 --> 00:00:03,000\r\n{ja_line}\r\n"
+    raw_ja = ja_srt.encode("cp932")
+    if len(raw_ja) % 2:
+        raw_ja += b" "
+    assert len(raw_ja) % 2 == 0
+    p_ja = tmp_path / "ja.srt"
+    p_ja.write_bytes(raw_ja)
+    cues_ja = subs.load(str(p_ja))
+    assert len(cues_ja) == 1 and cues_ja[0].text == ja_line
+
+    zh_line = "欢迎回来，今天天气真不错啊！"
+    zh_srt = f"1\r\n00:00:01,000 --> 00:00:03,000\r\n{zh_line}\r\n"
+    raw_zh = zh_srt.encode("gb18030")
+    if len(raw_zh) % 2:
+        raw_zh += b" "
+    assert len(raw_zh) % 2 == 0
+    p_zh = tmp_path / "zh.srt"
+    p_zh.write_bytes(raw_zh)
+    cues_zh = subs.load(str(p_zh))
+    assert len(cues_zh) == 1 and cues_zh[0].text == zh_line
+
+    vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n你好，星空\n"
+    p_le = tmp_path / "le.vtt"
+    p_le.write_bytes(vtt.encode("utf-16"))
+    p_be = tmp_path / "be.vtt"
+    p_be.write_bytes(b"\xfe\xff" + vtt.encode("utf-16-be"))
+    assert [c.text for c in subs.load(str(p_le))] == ["你好，星空"]
+    assert [c.text for c in subs.load(str(p_be))] == ["你好，星空"]

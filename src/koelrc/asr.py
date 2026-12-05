@@ -152,7 +152,6 @@ def transcribe(audio: str, engine: str, prompt: str | None, vad: str = "builtin"
         out, duration, chunk_list = [_seg(s) for s in segs], info.duration, None
     else:
         from . import vad as V
-        # TODO(next-session): add stereo L/R RMS probing and panned/dual-speaker channel selection per ARCHITECTURE.md
         wav = decode(audio, V.SR)
         duration = len(wav) / V.SR
         tv = time.time()

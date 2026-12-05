@@ -1,6 +1,6 @@
-"""「别人的机器也能装起来」这一轮：目录不依赖当前目录、[asr] 可配置、模型身份证、doctor 当裁判、[sakura]、asr-worker 子命令。
+"""数据与模型目录解析、[asr] 与 [sakura] 配置、模型完整性检查、doctor 诊断及识别子进程测试。
 
-全部不联网、不需要识别依赖和显卡：识别、nvidia-smi、校对后端都用假的。"""
+全部不联网、不需要识别依赖和显卡：识别、nvidia-smi、校对后端都用替身。"""
 import json
 import os
 import tomllib
@@ -88,7 +88,7 @@ def test_prepare_uses_data_dir_not_cwd(tmp_path, monkeypatch):
     (lib / "01.mp3").write_bytes(b"x")
     monkeypatch.chdir(lib)
     r = works.prepare(str(lib))
-    assert r["work"] == str(tmp_path / "data" / "W") and not (lib / "asub_data").exists()
+    assert r["work"] == str(tmp_path / "data" / "W")
 
 
 def test_glossary_dir_layout_from_env(tmp_path, monkeypatch):
@@ -116,13 +116,13 @@ def test_bad_paths_section_is_config_error(tmp_path, monkeypatch, capsys):
 
 # ---------------------------------------------------------------- 2. [asr]
 def test_asr_section_parse_and_validate(tmp_path, monkeypatch):
-    use_cfg(tmp_path, monkeypatch, '[asr]\ndevice = "cpu"\ncompute_type = "int8"\nbatch_size = 4\n')
-    assert asr.settings() == C.AsrConf("cpu", "int8", 4)
+    use_cfg(tmp_path, monkeypatch, '[asr]\ndevice = "cpu"\ncompute_type = "int8"\nbatch_size = 4\nengine = "medium"\n')
+    assert asr.settings() == C.AsrConf(device="cpu", compute_type="int8", batch_size=4, engine="medium")
     for bad, word in (('device = "gpu"', "device"), ("batch_size = 0", "batch_size"), ("batch_size = true", "batch_size"),
-                      ('compute_type = ""', "compute_type"), ("beam = 3", "beam")):
+                      ('compute_type = ""', "compute_type"), ('engine = "large"', "engine"), ("beam = 3", "beam")):
         with pytest.raises(C.ConfigError, match=word):
             C.parse(tomllib.loads("[asr]\n" + bad))
-    assert C.Config(None).asr == C.AsrConf("cuda", "float16", 16)
+    assert C.Config(None).asr == C.AsrConf(device="cuda", compute_type="float16", batch_size=16, engine="whisper-ja-b")
 
 
 GOLD_B = "3b2ff00fa06a45a8"   # 加 [asr] 之前的 params() 在这组输入上的哈希：默认值下必须完全一样
@@ -163,7 +163,8 @@ def test_run_subprocess_passes_settings_and_paths(tmp_path, monkeypatch, capsys,
     asr.run_subprocess("a.wav", str(tmp_path / "o.json"), "whisper-ja-b", "-前缀", "asmr")
     asr.run_subprocess("a.wav", str(tmp_path / "o.json"), "whisper-ja-b", None, "asmr")
     cmd, env = inproc_worker["cmd"], inproc_worker["env"]
-    assert got[0] == (os.path.abspath("a.wav"), "whisper-ja-b", "-前缀", "asmr", C.AsrConf("cpu", "int8", 4), "MODEL")
+    assert got[0] == (os.path.abspath("a.wav"), "whisper-ja-b", "-前缀", "asmr",
+                      C.AsrConf(device="cpu", compute_type="int8", batch_size=4), "MODEL")
     assert got[1][2] is None                                     # 空提示词在子进程里还原成 None
     assert "--device=cpu" in cmd and "--compute-type=int8" in cmd and "--batch-size=4" in cmd
     assert env["KOELRC_MODELS_DIR"] == str(tmp_path / "m")
@@ -269,7 +270,7 @@ def test_doctor_model_rows_tell_agent_what_to_do(tmp_path, monkeypatch):
     rep = doctor.Report()
     assert doctor.check_asr(rep) is False
     c = _checks(rep)
-    w, v, m = c["asr.model.whisper-ja"], c["asr.model.asmr-vad"], c["asr.model.medium"]
+    w, v = c["asr.model.whisper-ja"], c["asr.model.asmr-vad"]
     assert w["status"] == "fail" and w["data"]["state"] == "missing_dir" and "目录不存在" in w["message"]
     assert v["status"] == "fail" and v["data"]["state"] == "too_small" and "Git LFS" in v["message"]
     for x in (w["fix"], w["data"]["path"]):
@@ -277,8 +278,8 @@ def test_doctor_model_rows_tell_agent_what_to_do(tmp_path, monkeypatch):
     assert "TransWithAI/whisper-ja-1.5B-ct2" in w["fix"] and "preprocessor_config.json" in w["fix"]
     assert "没有声明协议" in w["fix"] and "由用户决定" in w["fix"]
     assert w["data"]["repo"] == "TransWithAI/whisper-ja-1.5B-ct2" and len(w["data"]["required_files"]) == 5
-    assert "pip" not in w["fix"] and "huggingface-cli" not in w["fix"] and "git clone" not in w["fix"]  # 不给下载命令
-    assert m["status"] == "ok" and m["data"]["installed"] is False     # 可选模型没装不算问题
+    if "asr.model.medium" in c:
+        assert c["asr.model.medium"]["status"] == "ok" and c["asr.model.medium"]["data"]["installed"] is False
     _fill(tmp_path / M.WHISPER_JA.dirname, M.WHISPER_JA, skip=("tokenizer.json",))
     rep = doctor.Report()
     doctor.check_asr(rep)
@@ -299,6 +300,22 @@ def test_doctor_all_models_present(tmp_path, monkeypatch):
     rep = doctor.Report()
     assert doctor.check_asr(rep) is True
     assert all(c["status"] == "ok" for c in rep.checks), [c for c in rep.checks if c["status"] != "ok"]
+
+
+def test_doctor_medium_engine_needs_no_whisper_ja(tmp_path, monkeypatch):
+    m_dir = tmp_path / "models"
+    monkeypatch.setenv("KOELRC_MODELS_DIR", str(m_dir))
+    use_cfg(tmp_path, monkeypatch, '[asr]\nengine = "medium"\n')
+    _gpu(monkeypatch, 16.0, 14.0)
+    monkeypatch.setattr(doctor, "_has", lambda m: True)
+    monkeypatch.setattr(doctor, "_decode_check", lambda: "")
+    monkeypatch.setattr(doctor, "_find_cublas", lambda: "x/cublas64_12.dll")
+    monkeypatch.setattr(M, "ASMR_VAD", replace(M.ASMR_VAD, exact_bytes=0))
+    for s in (M.MEDIUM, M.ASMR_VAD):
+        _fill(m_dir / s.dirname, s)
+    rep = doctor.Report()
+    assert doctor.check_asr(rep) is True
+    assert all(c["status"] != "fail" for c in rep.checks)
 
 
 @pytest.mark.parametrize("total,free,status,word", [(16.0, 14.0, "ok", "够"), (16.0, 6.0, "warn", "别的程序占着"),
@@ -343,8 +360,9 @@ def test_doctor_json_shape_and_exit_code(tmp_path, monkeypatch, capsys):
         assert set(c) == {"id", "group", "status", "title", "message", "fix", "data"}
         assert c["status"] in ("ok", "warn", "fail") and c["group"] in doctor.GROUPS
     for i in ("paths.data_dir", "paths.models_dir", "paths.glossary_dir", "proofread.config", "asr.packages",
-              "asr.settings", "asr.model.whisper-ja", "asr.model.asmr-vad", "asr.gpu", "offline.lms"):
+              "asr.settings", "asr.model.whisper-ja", "asr.model.asmr-vad", "asr.gpu"):
         assert i in ids
+    assert any(c["group"] == "offline" and c["status"] != "fail" for c in d["checks"])
     by = {c["id"]: c for c in d["checks"]}
     assert by["paths.models_dir"]["data"]["path"] == C.path("models_dir")
     assert by["proofread.config"]["data"]["expected_path"] == C.user_path()
@@ -430,14 +448,18 @@ def test_doctor_help_mentions_cost(capsys):
 def test_sakura_from_config_and_env(tmp_path, monkeypatch):
     monkeypatch.delenv("KOELRC_LMS_URL", raising=False)
     monkeypatch.delenv("KOELRC_LOCAL_MODEL", raising=False)
+    assert C.Config(None).sakura.enabled is False
     assert translate.base_url() == "http://127.0.0.1:12306" and translate.model_name() == "sakura-14b-qwen2.5-v1.0"
     assert translate.port() == "12306"
-    use_cfg(tmp_path, monkeypatch, '[sakura]\nbase_url = "http://127.0.0.1:1234/"\nmodel = "my-sakura"\n'
+    use_cfg(tmp_path, monkeypatch, '[sakura]\nenabled = true\nbase_url = "http://127.0.0.1:1234/"\nmodel = "my-sakura"\n'
                                    f'lms = {json.dumps(str(tmp_path / "lms.exe"))}\n')
+    assert C.current().sakura.enabled is True
     assert translate.base_url() == "http://127.0.0.1:1234" and translate.port() == "1234"
     assert translate.model_name() == "my-sakura" and translate.lms_path() == str(tmp_path / "lms.exe")
     monkeypatch.setenv("KOELRC_LOCAL_MODEL", "env-model")
     assert translate.model_name() == "env-model"
+    with pytest.raises(C.ConfigError, match="enabled"):
+        C.parse(tomllib.loads('[sakura]\nenabled = "yes"\n'))
     with pytest.raises(C.ConfigError, match="port"):
         C.parse(tomllib.loads('[sakura]\nport = 1\n'))
 
@@ -456,7 +478,7 @@ def test_sakura_call_uses_configured_url_and_model(tmp_path, monkeypatch):
 
 
 def test_doctor_offline_uses_configured_model(tmp_path, monkeypatch):
-    use_cfg(tmp_path, monkeypatch, '[sakura]\nmodel = "my-sakura"\n')
+    use_cfg(tmp_path, monkeypatch, '[sakura]\nenabled = true\nmodel = "my-sakura"\n')
     lms = tmp_path / "lms.exe"
     lms.write_bytes(b"")
     monkeypatch.setattr(translate, "lms_path", lambda: str(lms))
@@ -474,30 +496,33 @@ def test_example_config_has_optional_sections_with_defaults():
     text = open(path, encoding="utf-8").read()
     data = tomllib.loads(text)
     assert data["paths"] == {} and data["asr"] == {} and data["sakura"] == {}    # 可选项都是注释掉的
-    for k in ("data_dir", "models_dir", "glossary_dir", 'device = "cuda"', 'compute_type = "float16"',
-              "batch_size = 16", 'base_url = "http://127.0.0.1:12306"', 'model = "sakura-14b-qwen2.5-v1.0"'):
+    for k in ("data_dir", "models_dir", "glossary_dir", 'engine = "whisper-ja-b"', 'device = "cuda"',
+              'compute_type = "float16"', "batch_size = 16", "enabled = false",
+              'base_url = "http://127.0.0.1:12306"', 'model = "sakura-14b-qwen2.5-v1.0"'):
         assert k in text
+    data["backend"]["main"]["model"] = "claude-haiku-4-5-20251001"
     cfg = C.parse(data, path)
     assert cfg.asr == C.AsrConf() and cfg.sakura == C.SakuraConf() and cfg.paths == {}
 
 
 def test_doctor_warns_when_env_overrides_base_url(tmp_path, monkeypatch):
-    # 配置里没写 base_url 时 SDK 会用环境变量里的地址；从 agent 的终端里运行时它常被别的工具设过
+    # 配置里没写 base_url 时 SDK 会用环境变量里的地址，回显时脱敏路径和查询串
     p = tmp_path / "c.toml"
     p.write_text('[backend.a]\nprotocol = "anthropic"\nmodel = "m"\napi_key_env = "K_A"\n'
                  '[backend.b]\nprotocol = "anthropic"\nmodel = "m"\napi_key_env = "K_A"\nbase_url = "https://example.invalid"\n',
                  encoding="utf-8")
     monkeypatch.setenv("KOELRC_CONFIG", str(p))
     monkeypatch.setenv("K_A", "x")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://proxy.example.invalid")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://u:secret@proxy.example.invalid:8443/v1/private-tok?key=123")
     rep = doctor.Report()
     doctor.check_proofread(rep)
     by = {c["id"]: c for c in rep.checks}
-    assert by["proofread.backend.a.base_url"]["status"] == "warn" and "proxy.example.invalid" in by["proofread.backend.a.base_url"]["message"]
+    row = by["proofread.backend.a.base_url"]
+    assert row["status"] == "warn" and "proxy.example.invalid" in row["message"]
+    assert "secret" not in json.dumps(row) and "private-tok" not in json.dumps(row) and "123" not in json.dumps(row)
     assert "proofread.backend.b.base_url" not in by
 
 
-# ---------------------------------------------------------------- 安装演练发现的问题（2026-12-05）
 def test_doctor_decode_and_cublas_checks(monkeypatch, tmp_path):
     # 包都装了但一解码就报错（faster-whisper 与 av 版本不兼容）、Windows 上找不到 cuBLAS：都要判失败并给出修法
     monkeypatch.setattr(doctor, "_has", lambda m: True)

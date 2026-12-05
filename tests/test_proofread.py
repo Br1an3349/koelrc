@@ -4,23 +4,23 @@ import pytest
 
 from koelrc import config as C, glossary, proofread as P
 
-# 测试用的两个假后端（名字沿用旧测试；不联网：所有测试都注入 caller 或替换 Backend.complete）
+# 测试用的两个假后端（不联网：所有测试都注入 caller 或替换 Backend.complete）
 TEST_CONFIG = """
 [proofread]
-chain = ["haiku", "minimax"]
+chain = ["main", "backup"]
 
-[backend.haiku]
+[backend.main]
 protocol = "anthropic"
 model = "test-anthropic-model"
-api_key_env = "KOELRC_TEST_KEY_HAIKU"
+api_key_env = "KOELRC_TEST_KEY_MAIN"
 effort = "low"
 price = [0.1, 0.5]
 
-[backend.minimax]
+[backend.backup]
 protocol = "openai"
 model = "test-openai-model"
 base_url = "http://127.0.0.1:9/v1"
-api_key_env = "KOELRC_TEST_KEY_MINIMAX"
+api_key_env = "KOELRC_TEST_KEY_BACKUP"
 """
 
 
@@ -29,8 +29,8 @@ def two_backends(tmp_path_factory, monkeypatch):
     p = tmp_path_factory.mktemp("cfg") / "koelrc.toml"
     p.write_text(TEST_CONFIG, encoding="utf-8")
     monkeypatch.setenv(C.ENV, str(p))
-    monkeypatch.setenv("KOELRC_TEST_KEY_HAIKU", "test-key")
-    monkeypatch.setenv("KOELRC_TEST_KEY_MINIMAX", "test-key")
+    monkeypatch.setenv("KOELRC_TEST_KEY_MAIN", "test-key")
+    monkeypatch.setenv("KOELRC_TEST_KEY_BACKUP", "test-key")
 
 
 def mk(n, start=0.0):
@@ -63,10 +63,10 @@ def test_happy_path_aligned_and_diff():
     def caller(b, s, u):
         calls.append(b.name)
         return good(u)
-    res, meta = P.proofread_track(mk(10), track="t", ctx="", gl={}, primary="minimax", caller=caller)
+    res, meta = P.proofread_track(mk(10), track="t", ctx="", gl={}, primary="backup", caller=caller)
     assert [r["ja"] for r in res] == [f"美咲{i}" for i in range(10)]
-    assert all(r["by"] == "minimax" and "proofread_changed" in r["flags"] for r in res)
-    assert calls == ["minimax"] and meta["stats"]["first_try_ok"] == 1
+    assert all(r["by"] == "backup" and "proofread_changed" in r["flags"] for r in res)
+    assert calls == ["backup"] and meta["stats"]["first_try_ok"] == 1
     assert "→ **美咲0**" in P.diff_md("t", mk(10), res)
 
 
@@ -102,12 +102,12 @@ def test_refusal_switches_to_fallback():
 
     def caller(b, s, u):
         calls.append(b.name)
-        if b.name == "haiku":
+        if b.name == "main":
             raise P.Refused("primary refusal")
         return good(u)
-    res, meta = P.proofread_track(mk(5), track="t", ctx="", gl={}, primary="haiku", caller=caller)
-    assert calls == ["haiku", "minimax"]  # 不在主后端重试/拆半，直接切备用后端
-    assert all(r["by"] == "minimax" and r["zh"] and "proofread_refused" not in r["flags"] for r in res)
+    res, meta = P.proofread_track(mk(5), track="t", ctx="", gl={}, primary="main", caller=caller)
+    assert calls == ["main", "backup"]  # 不在主后端重试/拆半，直接切备用后端
+    assert all(r["by"] == "backup" and r["zh"] and "proofread_refused" not in r["flags"] for r in res)
     assert meta["stats"]["refused_lines"] == 0 and meta["stats"]["fallback"] == 1
     assert meta["attempts"][0]["error"].startswith("refused:")
 
@@ -117,20 +117,20 @@ def test_refusal_text_without_json_switches_backend():
 
     def caller(b, s, u):
         calls.append(b.name)
-        return "抱歉，我无法协助处理这类内容。" if b.name == "haiku" else good(u)
-    res, meta = P.proofread_track(mk(3), track="t", ctx="", gl={}, primary="haiku", caller=caller)
-    assert calls == ["haiku", "minimax"]
-    assert all(r["by"] == "minimax" and r["zh"] for r in res)
+        return "抱歉，我无法协助处理这类内容。" if b.name == "main" else good(u)
+    res, meta = P.proofread_track(mk(3), track="t", ctx="", gl={}, primary="main", caller=caller)
+    assert calls == ["main", "backup"]
+    assert all(r["by"] == "backup" and r["zh"] for r in res)
     assert meta["stats"]["fallback"] == 1
 
 
 def test_techfail_switches_backend():
     def caller(b, s, u):
-        if b.name == "haiku":
+        if b.name == "main":
             raise P.TechFail("primary empty output")
         return good(u)
-    res, meta = P.proofread_track(mk(5), track="t", ctx="", gl={}, primary="haiku", caller=caller)
-    assert all(r["by"] == "minimax" for r in res) and meta["stats"]["fallback"] == 1
+    res, meta = P.proofread_track(mk(5), track="t", ctx="", gl={}, primary="main", caller=caller)
+    assert all(r["by"] == "backup" for r in res) and meta["stats"]["fallback"] == 1
 
 
 def test_refused_mid_split_switches_backend():
@@ -138,14 +138,14 @@ def test_refused_mid_split_switches_backend():
 
     def caller(b, s, u):
         calls.append(b.name)
-        if b.name == "haiku":
+        if b.name == "main":
             out = json.loads(good(u))
             if len(out) > 3:
                 return json.dumps(out[:-1], ensure_ascii=False)  # 大段漏行 → 拆半
             raise P.Refused("refused on smaller piece")
         return good(u)
-    res, meta = P.proofread_track(mk(6), track="t", ctx="", gl={}, primary="haiku", caller=caller)
-    assert all(r["by"] == "minimax" and r["zh"] for r in res)
+    res, meta = P.proofread_track(mk(6), track="t", ctx="", gl={}, primary="main", caller=caller)
+    assert all(r["by"] == "backup" and r["zh"] for r in res)
     assert meta["stats"]["fallback"] == 1
 
 
@@ -154,11 +154,11 @@ def test_unavailable_backend_skipped_for_rest_of_track():
 
     def caller(b, s, u):
         calls.append(b.name)
-        if b.name == "minimax":
+        if b.name == "backup":
             raise P.Unavailable("402 insufficient_balance")
         return good(u)
-    res, _ = P.proofread_track(mk(70), track="t", ctx="", gl={}, primary="minimax", caller=caller, chunk_lines=30)
-    assert calls.count("minimax") == 1 and all(r["by"] == "haiku" for r in res)
+    res, _ = P.proofread_track(mk(70), track="t", ctx="", gl={}, primary="backup", caller=caller, chunk_lines=30)
+    assert calls.count("backup") == 1 and all(r["by"] == "main" for r in res)
 
 
 def test_all_backends_fail_marks_lines():
@@ -170,9 +170,9 @@ def test_all_backends_fail_marks_lines():
 
 
 def test_missing_key_skips_backend(monkeypatch):
-    monkeypatch.setattr(P.Backend, "available", lambda self: self.name == "haiku")
-    res, meta = P.proofread_track(mk(2), track="t", ctx="", gl={}, primary="minimax", caller=lambda b, s, u: good(u))
-    assert all(r["by"] == "haiku" for r in res)
+    monkeypatch.setattr(P.Backend, "available", lambda self: self.name == "main")
+    res, meta = P.proofread_track(mk(2), track="t", ctx="", gl={}, primary="backup", caller=lambda b, s, u: good(u))
+    assert all(r["by"] == "main" for r in res)
     assert any(a["error"] == "no api key" for a in meta["attempts"])
 
 
@@ -187,10 +187,10 @@ def test_batch_prefill_used_and_bad_result_falls_back():
     def caller(b, s, u):
         calls.append(b.name)
         return good(u)
-    res, meta = P.proofread_track(lines, track="t", ctx="", gl={}, primary="haiku", caller=caller,
+    res, meta = P.proofread_track(lines, track="t", ctx="", gl={}, primary="main", caller=caller,
                                   prefilled=pre, chunk_lines=60)
-    assert [r["by"] for r in res[:60]] == ["haiku-batch"] * 60
-    assert all(r["by"] == "haiku" for r in res[60:]) and calls == ["haiku"]
+    assert [r["by"] for r in res[:60]] == ["main-batch"] * 60
+    assert all(r["by"] == "main" for r in res[60:]) and calls == ["main"]
     assert first[0][0]["ja"] == res[0]["ja"]
 
 
@@ -251,26 +251,33 @@ def test_pipeline_from_cache_with_fallback(tmp_path, monkeypatch):
     work = _fake_work(tmp_path)
 
     def complete(self, system, user, **kw):
-        if self.name != "haiku":
+        if self.name != "main":
             raise P.Unavailable("402")
         return good(user)
     monkeypatch.setattr(P.Backend, "complete", complete)
     monkeypatch.setattr(translate, "ensure_loaded", lambda m: (_ for _ in ()).throw(AssertionError("no sakura")))
-    reps = pipeline.run(work, None, from_cache=True, use_glossary=False, proofread_backend="minimax")
+    reps = pipeline.run(work, None, from_cache=True, use_glossary=False, proofread_backend="backup")
     assert reps[0]["kept"] == 5 and reps[0]["untranslated"] == 0 and reps[0]["proof_fallback_chunks"] == 1
     fin = json.load(open(tmp_path / "tracks" / "01 x" / "60_final.json", encoding="utf-8"))
-    assert {x["zh_by"] for x in fin["lines"]} == {"haiku"} and fin["lines"][0]["ja_asr"] == "すき0"
+    assert {x["zh_by"] for x in fin["lines"]} == {"main"} and fin["lines"][0]["ja_asr"] == "すき0"
     assert "kana" not in fin["lines"][0]  # 读音默认关闭
     lrc_files = list((tmp_path / "out").rglob("*.lrc"))
     assert len(lrc_files) == 1 and "美咲0" in lrc_files[0].read_text(encoding="utf-8")
     assert (tmp_path / "proofread_diff.md").exists()
 
 
+def _enable_sakura(tmp_path, monkeypatch):
+    p = tmp_path / "sakura_on.toml"
+    p.write_text(TEST_CONFIG + "\n[sakura]\nenabled = true\n", encoding="utf-8")
+    monkeypatch.setenv(C.ENV, str(p))
+
+
 def test_pipeline_all_fail_without_sakura_keeps_japanese(tmp_path, monkeypatch):
     from koelrc import pipeline, translate
     work = _fake_work(tmp_path, 3)
     monkeypatch.setattr(P.Backend, "complete", lambda self, s, u, **kw: (_ for _ in ()).throw(P.TechFail("x")))
-    monkeypatch.setattr(translate, "ensure_loaded", lambda m: (_ for _ in ()).throw(RuntimeError("LM Studio down")))
+    # 默认 sakura.enabled = false：不会去拉起 LM Studio，未译行直接保留日文
+    monkeypatch.setattr(translate, "ensure_loaded", lambda m: (_ for _ in ()).throw(AssertionError("sakura disabled")))
     reps = pipeline.run(work, None, from_cache=True, use_glossary=False)
     assert reps[0]["proof_failed"] == 3 and reps[0]["untranslated"] == 3
     assert "校对失败" in (tmp_path / "review.md").read_text(encoding="utf-8")
@@ -278,6 +285,7 @@ def test_pipeline_all_fail_without_sakura_keeps_japanese(tmp_path, monkeypatch):
 
 def test_pipeline_sakura_fallback_only_failed_lines(tmp_path, monkeypatch):
     from koelrc import pipeline, translate
+    _enable_sakura(tmp_path, monkeypatch)
     work = _fake_work(tmp_path, 3)
     monkeypatch.setattr(P.Backend, "complete", lambda self, s, u, **kw: (_ for _ in ()).throw(P.TechFail("x")))
     monkeypatch.setattr(translate, "ensure_loaded", lambda m: False)
@@ -294,7 +302,7 @@ def test_pipeline_sakura_fallback_only_failed_lines(tmp_path, monkeypatch):
 
 def test_prior_reuses_ok_chunks_and_reasks_failed_only():
     lines = mk(130)  # 3 段：60 / 60 / 10
-    prior = [{"id": l["id"], "ja": f"美咲{i}", "zh": f"旧{i}", "by": "haiku", "flags": ["proofread_changed"]}
+    prior = [{"id": l["id"], "ja": f"美咲{i}", "zh": f"旧{i}", "by": "main", "flags": ["proofread_changed"]}
              for i, l in enumerate(lines)]
     for i in range(60, 120):  # 中间一段上次失败
         prior[i] = {"id": lines[i]["id"], "ja": None, "zh": None, "by": None, "flags": ["proofread_failed"]}
@@ -342,25 +350,26 @@ def test_pipeline_rerun_only_reasks_failed_chunk(tmp_path, monkeypatch):
 
 
 def test_pipeline_refused_falls_back_to_fallback_then_sakura(tmp_path, monkeypatch):
-    """主后端拒答时自动切备用后端兜底；若全部云端均拒答则送本地 Sakura 兜底。"""
+    """主后端拒答时自动切备用后端兜底；显式开启 [sakura] enabled = true 时全部云端拒答送本地 Sakura 兜底。"""
     from koelrc import pipeline, translate
     work = _fake_work(tmp_path, 3)
     calls = []
 
     def complete_fb_ok(self, s, u, **kw):
         calls.append(self.name)
-        if self.name == "haiku":
+        if self.name == "main":
             raise P.Refused("primary refusal")
         return good(u)
     monkeypatch.setattr(P.Backend, "complete", complete_fb_ok)
     monkeypatch.setattr(translate, "ensure_loaded", lambda m: (_ for _ in ()).throw(AssertionError("sakura not needed")))
     reps = pipeline.run(work, None, from_cache=True, use_glossary=False)
-    assert calls == ["haiku", "minimax"]
+    assert calls == ["main", "backup"]
     assert reps[0]["proof_refused"] == 0 and reps[0]["untranslated"] == 0 and reps[0]["proof_fallback_chunks"] == 1
     lrc_text = next((tmp_path / "out").rglob("*.lrc")).read_text(encoding="utf-8")
     assert "美咲0" in lrc_text
 
-    # 全部云端均拒答时，交本地 Sakura 兜底
+    # 开启 [sakura] enabled = true 且全部云端均拒答时，交本地 Sakura 兜底
+    _enable_sakura(tmp_path, monkeypatch)
     monkeypatch.setattr(P.Backend, "complete", lambda self, s, u, **kw: (_ for _ in ()).throw(P.Refused("all refused")))
     monkeypatch.setattr(translate, "ensure_loaded", lambda m: False)
     monkeypatch.setattr(translate, "translate_lines",
@@ -379,24 +388,22 @@ def test_batch_refused_entry_skips_sync_primary_and_uses_fallback():
     def caller(b, s, u):
         calls.append(b.name)
         return good(u)
-    res, meta = P.proofread_track(lines, track="t", ctx="", gl={}, primary="haiku", caller=caller,
-                                  prefilled={0: P.REFUSED_MARK + "haiku-batch refusal (None)"})
-    assert calls == ["minimax"]
-    assert all(r["by"] == "minimax" and r["zh"] and "proofread_refused" not in r["flags"] for r in res)
+    res, meta = P.proofread_track(lines, track="t", ctx="", gl={}, primary="main", caller=caller,
+                                  prefilled={0: P.REFUSED_MARK + "main-batch refusal (None)"})
+    assert calls == ["backup"]
+    assert all(r["by"] == "backup" and r["zh"] and "proofread_refused" not in r["flags"] for r in res)
     assert meta["stats"]["fallback"] == 1
 
 
 def test_default_backend_follows_config():
     import inspect
-    from koelrc import cli, pipeline
+    from koelrc import pipeline
     assert inspect.signature(pipeline.run).parameters["proofread_backend"].default is None
-    assert [b.name for b in P.chain()] == ["haiku", "minimax"]
-    assert [b.name for b in P.chain("haiku")] == ["haiku", "minimax"]
-    assert [b.name for b in P.chain("minimax")] == ["minimax", "haiku"]
-    with pytest.raises(P.ConfigError, match="haiku-batch"):
-        P.chain("haiku-batch")
-    src = inspect.getsource(cli.main)
-    assert '"--proofread", default=None' in src and "choices=[\"minimax\"" not in src
+    assert [b.name for b in P.chain()] == ["main", "backup"]
+    assert [b.name for b in P.chain("main")] == ["main", "backup"]
+    assert [b.name for b in P.chain("backup")] == ["backup", "main"]
+    with pytest.raises(P.ConfigError, match="main-batch"):
+        P.chain("main-batch")
 
 
 def test_usage_recorded(tmp_path, monkeypatch):
@@ -409,7 +416,7 @@ def test_usage_recorded(tmp_path, monkeypatch):
     monkeypatch.setattr(P.Backend, "complete", complete)
     pipeline.run(work, None, from_cache=True, use_glossary=False)
     rec = json.loads((tmp_path / "_proof_usage.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    assert rec["usage"]["haiku"]["input"] == 1000 and rec["usage"]["haiku"]["usd"] == round((1000 * 0.1 + 200 * 0.5) / 1e6, 4)
+    assert rec["usage"]["main"]["input"] == 1000 and rec["usage"]["main"]["usd"] == round((1000 * 0.1 + 200 * 0.5) / 1e6, 4)
 
 
 def test_prose_without_json_is_refusal():
@@ -484,8 +491,8 @@ def test_no_fallback_uses_only_primary():
     def caller(b, s, u):
         seen.append(b.name)
         raise P.TechFail("down")
-    res, meta = P.proofread_track(mk(3), track="t", ctx="", gl={}, primary="haiku", caller=caller, fallback=False)
-    assert set(seen) == {"haiku"} and meta["stats"]["failed_lines"] == 3
+    res, meta = P.proofread_track(mk(3), track="t", ctx="", gl={}, primary="main", caller=caller, fallback=False)
+    assert set(seen) == {"main"} and meta["stats"]["failed_lines"] == 3
 
 
 def test_kana_off_prompt_reaches_caller():

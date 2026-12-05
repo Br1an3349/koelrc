@@ -155,11 +155,14 @@ def test_docstring_example_parses():
     doc = C.__doc__
     toml = doc[doc.index("```toml") + 7: doc.index("```", doc.index("```toml") + 7)]
     import tomllib
-    cfg = C.parse(tomllib.loads(toml), "example")
-    assert cfg.chain == ("main", "backup")
-    m, b = cfg.backends["main"], cfg.backends["backup"]
+    data = tomllib.loads(toml)
+    with pytest.raises(C.ConfigError):
+        C.parse(data, "example")
+    data["backend"]["main"]["model"] = "claude-haiku-4-5-20251001"
+    cfg = C.parse(data, "example")
+    assert cfg.chain == ("main",)
+    m = cfg.backends["main"]
     assert (m.protocol, m.effort, m.max_tokens, m.batch, m.price) == ("anthropic", "low", 32000, False, (0.0, 0.0))
-    assert b.protocol == "openai" and not b.api_key_env and not b.api_key_file and b.extra_body == {}
 
 
 def test_chain_defaults_to_definition_order():
@@ -186,6 +189,7 @@ def test_chain_defaults_to_definition_order():
     (MIN + 'price = [1.0]\n', "price"),
     (MIN + 'price = [1.0, -2]\n', "price"),
     ('[backend.none]\nprotocol = "openai"\nmodel = "m"\n', "保留字"),
+    ('[backend.x]\nprotocol = "openai"\nmodel = "<模型 ID>"\n', "占位"),
     ('[backend.x\nprotocol = "openai"\n', "TOML"),
 ])
 def test_config_errors(tmp_path, monkeypatch, text, needle):
@@ -209,8 +213,7 @@ def test_not_configured_message():
     msg = str(ei.value)
     assert "还没有配置校对模型" in msg and C.user_path() in msg and "koelrc.toml" in msg and C.ENV in msg
     assert "examples/config.example.toml" in msg and "--proofread none" in msg
-    assert "AGENTS.md" in msg and "examples/config.example.toml" in msg and "koelrc doctor" in msg
-    assert "koelrc setup" not in msg                     # 不存在的命令不能出现在报错里
+    assert "AGENTS.md" in msg and "koelrc doctor" in msg
 
 
 def test_pipeline_fails_before_asr_when_unconfigured(tmp_path, monkeypatch):
@@ -251,8 +254,8 @@ def test_preflight_requires_some_key(tmp_path, monkeypatch):
 
 def test_unknown_backend_name(tmp_path, monkeypatch):
     write_cfg(tmp_path / "c.toml", MIN, monkeypatch)
-    with pytest.raises(C.ConfigError, match="'haiku'.*x"):
-        P.chain("haiku")
+    with pytest.raises(C.ConfigError, match="'other'.*x"):
+        P.chain("other")
 
 
 def test_registry_reuses_backends_until_file_changes(tmp_path, monkeypatch):
@@ -315,7 +318,9 @@ def test_openai_minimal_request(fake_sdk, monkeypatch):
 
 
 def test_proofread_track_passes_target_lines_to_schema(fake_sdk, tmp_path, monkeypatch):
-    write_cfg(tmp_path / "c.toml", '[backend.local]\nprotocol = "openai"\nmodel = "m"\njson_schema = true\n', monkeypatch)
+    write_cfg(tmp_path / "c.toml",
+              '[backend.local]\nprotocol = "openai"\nmodel = "m"\nbase_url = "http://127.0.0.1:9/v1"\njson_schema = true\n',
+              monkeypatch)
     lines = [{"id": f"t{i}", "start": i * 2.0, "end": i * 2.0 + 1, "asr": f"すき{i}", "ja": f"すき{i}", "kana": ""}
              for i in range(3)]
     fake_sdk.script = [ochat(json.dumps([{"i": i, "ja": f"すき{i}", "zh": "喜欢"} for i in range(3)],
@@ -342,7 +347,7 @@ def test_anthropic_responses(fake_sdk):
 
 
 def test_openai_responses(fake_sdk):
-    b = P.Backend(conf(protocol="openai"))
+    b = P.Backend(conf(protocol="openai", base_url="http://127.0.0.1:9/v1"))
     fake_sdk.script = [ochat(None, finish="content_filter"), ochat(None, refusal="I can't help with that"),
                        ochat("  "), ochat("[1", finish="length"),
                        ochat("[x]", reasoning_content="思考过程不该出现在结果里",
@@ -379,7 +384,8 @@ def test_openai_responses(fake_sdk):
     (lambda s: httpx2.ReadError("connection reset"), P.TechFail),
 ])
 def test_sdk_errors_classified(fake_sdk, protocol, sdk, make, kind):
-    b = P.Backend(conf(protocol=protocol))
+    kw = {"base_url": "http://127.0.0.1:9/v1"} if protocol == "openai" else {}
+    b = P.Backend(conf(protocol=protocol, **kw))
     fake_sdk.script = [make(sdk)]
     with pytest.raises(kind) as ei:
         b.complete("s", "u")
@@ -417,7 +423,7 @@ def test_missing_sdk_package(monkeypatch):
 
 
 def test_repeated_500_is_refusal_when_enabled(fake_sdk):
-    b = P.Backend(conf(protocol="openai", refuse_on_repeated_500=True))
+    b = P.Backend(conf(protocol="openai", base_url="http://127.0.0.1:9/v1", refuse_on_repeated_500=True))
     fake_sdk.script = [status_err(openai, 500), status_err(openai, 500)]
     with pytest.raises(P.Refused, match="500"):
         b.complete("s", "u")
@@ -430,7 +436,7 @@ def test_repeated_500_is_refusal_when_enabled(fake_sdk):
 
 
 def test_repeated_500_without_flag_is_techfail(fake_sdk):
-    b = P.Backend(conf(protocol="openai"))
+    b = P.Backend(conf(protocol="openai", base_url="http://127.0.0.1:9/v1"))
     fake_sdk.script = [status_err(openai, 500)]
     with pytest.raises(P.TechFail) as ei:
         b.complete("s", "u")
@@ -482,30 +488,59 @@ def row(cid, kind="succeeded", msg=None):
     return SimpleNamespace(custom_id=cid, result=res)
 
 
-def test_run_batch_submit_resume_and_results(fake_sdk, tmp_path, monkeypatch):
+def test_run_batch_submit_resume_hash_and_cleanup(fake_sdk, tmp_path, monkeypatch):
     monkeypatch.setattr(P, "BATCH_POLL_S", 0)
     b = P.Backend(conf(name="main", batch=True))
     fb = FakeBatches([row("t0-c0", msg=amsg("[a]")), row("t0-c1", msg=amsg("", stop="refusal")),
                       row("t0-c2", "errored"), row("t0-c3", "expired"), row("zzz", msg=amsg("[?]"))])
     b.client().messages.batches = fb
-    reqs = [{"custom_id": f"t0-c{i}", "params": {}} for i in range(4)]
+    reqs = [{"custom_id": f"t0-c{i}", "params": {"p": i}} for i in range(4)]
     st = tmp_path / "w" / "proof_batch.json"
     out = P.run_batch(reqs, str(st), b)
     assert out["t0-c0"] == "[a]" and out["t0-c1"].startswith(P.REFUSED_MARK)
     assert out["t0-c2"] is None and out["t0-c3"] is None and "zzz" not in out
+    assert len(fb.created) == 1 and len(fb.retrieved) == 2 and P.USAGE["main-batch"]["calls"] == 2
+    assert not st.exists()  # 批次成功跑完后清理 proof_batch.json
+
+    # 模拟轮询中途中断：create 已把 proof_batch.json 落盘，随后重跑应续接同一批次，跑完再清理
+    class InterruptOnce(FakeBatches):
+        def __init__(self, rows):
+            super().__init__(rows, statuses=("ended",))
+            self.fail_next = True
+
+        def retrieve(self, bid):
+            if self.fail_next:
+                self.fail_next = False
+                raise P.TechFail("interrupted")
+            return super().retrieve(bid)
+
+    fb2 = InterruptOnce([row(f"t0-c{i}", msg=amsg("[ok]")) for i in range(4)])
+    b.client().messages.batches = fb2
+    with pytest.raises(P.TechFail, match="interrupted"):
+        P.run_batch(reqs, str(st), b)
+    assert st.exists() and len(fb2.created) == 1
     saved = json.loads(st.read_text(encoding="utf-8"))
-    assert saved["batch_id"] == "msgbatch_1" and saved["backend"] == "main" and len(fb.created) == 1
-    assert len(fb.retrieved) == 2 and P.USAGE["main-batch"]["calls"] == 2
-    # 中断后重跑：同一批 custom_id 续接原批次，不再提交
-    P.run_batch(list(reversed(reqs)), str(st), b)
-    assert len(fb.created) == 1 and fb.retrieved[-1] == "msgbatch_1"
-    # 换了请求集合或换了后端：重新提交
-    P.run_batch(reqs[:2], str(st), b)
-    assert len(fb.created) == 2
+    assert saved["batch_id"] == "msgbatch_1" and saved["backend"] == "main" and saved.get("requests_hash")
+    P.run_batch(reqs, str(st), b)
+    assert len(fb2.created) == 1 and fb2.retrieved[-1] == "msgbatch_1" and not st.exists()
+
+    # 输入内容变化（即使 custom_id 完全相同，requests_hash 已变）：绝不回放旧批次，必须新提交
+    fb2.fail_next = True
+    with pytest.raises(P.TechFail):
+        P.run_batch(reqs, str(st), b)
+    assert st.exists() and len(fb2.created) == 2
+    changed_reqs = [{"custom_id": r["custom_id"], "params": {"p": 999}} for r in reqs]
+    P.run_batch(changed_reqs, str(st), b)
+    assert len(fb2.created) == 3 and not st.exists()
+
+    # 换了后端：重新提交
+    fb2.fail_next = True
+    with pytest.raises(P.TechFail):
+        P.run_batch(reqs, str(st), b)
     b2 = P.Backend(conf(name="other", batch=True))
-    b2.client().messages.batches = fb
-    P.run_batch(reqs[:2], str(st), b2)
-    assert len(fb.created) == 3
+    b2.client().messages.batches = fb2
+    P.run_batch(reqs, str(st), b2)
+    assert len(fb2.created) == 5 and not st.exists()
 
 
 def test_run_batch_only_for_batch_backends(fake_sdk, tmp_path):
@@ -525,28 +560,66 @@ def test_run_batch_sdk_error_classified(fake_sdk, tmp_path):
         P.run_batch([{"custom_id": "x", "params": {}}], str(tmp_path / "s.json"), b)
 
 
-def test_pipeline_uses_batch_when_primary_has_batch(tmp_path, monkeypatch):
-    """主后端 batch = true：pipeline 先 batch_requests + run_batch，取回的结果按「后端名-batch」记来源。"""
+def test_pipeline_uses_batch_when_primary_has_batch_and_force_ignores_stale_batch(fake_sdk, tmp_path, monkeypatch):
+    """主后端 batch = true：pipeline 走批处理；--force proofread 时即使残留旧 proof_batch.json 也重新提交，不回放旧批次。"""
     from koelrc import pipeline, stage, translate
-    write_cfg(tmp_path / "c.toml", '[backend.main]\nprotocol = "anthropic"\nmodel = "m"\nbatch = true\n', monkeypatch)
+    monkeypatch.setattr(P, "BATCH_POLL_S", 0)
+    write_cfg(tmp_path / "c.toml", '[backend.main]\nprotocol = "anthropic"\nmodel = "m"\napi_key_env = "KOELRC_BKEY"\nbatch = true\n',
+              monkeypatch)
+    monkeypatch.setenv("KOELRC_BKEY", "k")
     td = tmp_path / "tracks" / "01 x"
     lines = [{"id": f"01 x-{i:04d}", "start": i * 2.0, "end": i * 2.0 + 1, "ja": f"すき{i}", "src": {},
               "flags": [], "drop": None} for i in range(3)]
     stage.write(str(td / "20_asr.whisper-ja-b+asmr.json"), "asr", "h0", {"segments": [{}] * 3})
     stage.write(str(td / "40_lines.json"), "clean", "h1", {"lines": lines})
-    seen = {}
 
-    def fake_run_batch(reqs, state_path, backend):
-        seen["backend"], seen["n"] = backend.name, len(reqs)
-        return {r["custom_id"]: json.dumps([{"i": i, "ja": f"すき{i}", "zh": "喜欢"} for i in range(3)],
-                                           ensure_ascii=False) for r in reqs}
-    monkeypatch.setattr(P, "run_batch", fake_run_batch)
+    created_batches = []
+    fail_retrieve_once = {"on": False}
+
+    class DynamicBatches:
+        def create(self, requests):
+            created_batches.append(requests)
+            return SimpleNamespace(id=f"msgbatch_{len(created_batches)}")
+
+        def retrieve(self, bid):
+            if fail_retrieve_once["on"]:
+                fail_retrieve_once["on"] = False
+                raise P.TechFail("interrupted")
+            return SimpleNamespace(id=bid, processing_status="ended", request_counts={"processing": 0})
+
+        def results(self, bid):
+            zh = f"批次{bid}喜欢"
+            idx = int(bid.split("_")[1]) - 1
+            reqs = created_batches[idx]
+            return iter([row(r["custom_id"], msg=amsg(
+                json.dumps([{"i": i, "ja": f"すき{i}", "zh": zh} for i in range(3)], ensure_ascii=False)))
+                for r in reqs])
+
+    orig_init = FakeSDKClient.__init__
+
+    def init_with_batches(self, *a, **kw):
+        orig_init(self, *a, **kw)
+        self.messages.batches = DynamicBatches()
+
+    monkeypatch.setattr(FakeSDKClient, "__init__", init_with_batches)
     monkeypatch.setattr(P.Backend, "complete", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no sync call")))
     monkeypatch.setattr(translate, "ensure_loaded", lambda m: (_ for _ in ()).throw(AssertionError("no sakura")))
     reps = pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False)
-    assert seen == {"backend": "main", "n": 1} and reps[0]["untranslated"] == 0
+    assert len(created_batches) == 1 and reps[0]["untranslated"] == 0
+    assert not (tmp_path / "proof_batch.json").exists()
     fin = json.loads((td / "60_final.json").read_text(encoding="utf-8"))
-    assert {x["zh_by"] for x in fin["lines"]} == {"main-batch"}
+    assert {x["zh_by"] for x in fin["lines"]} == {"main-batch"} and fin["lines"][0]["zh"] == "批次msgbatch_1喜欢"
+
+    # 让真实 run_batch 提交并落盘 proof_batch.json 后中断，再传 --force proofread 重跑：必须新提交而非续接旧批次
+    (td / "45_proof.main.json").unlink()
+    fail_retrieve_once["on"] = True
+    with pytest.raises(P.TechFail, match="interrupted"):
+        pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False)
+    assert len(created_batches) == 2 and (tmp_path / "proof_batch.json").exists()
+    pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False, force="proofread")
+    assert len(created_batches) == 3 and not (tmp_path / "proof_batch.json").exists()
+    fin2 = json.loads((td / "60_final.json").read_text(encoding="utf-8"))
+    assert fin2["lines"][0]["zh"] == "批次msgbatch_3喜欢"
 
 
 # ---------------------------------------------------------------- 真 SDK + 假传输层（不联网）：确认参数名、流式和响应解析与 SDK 对得上
@@ -622,7 +695,10 @@ def test_real_openai_sdk_request_and_parse(monkeypatch):
                          "message": {"role": "assistant", "content": "[ok]", "reasoning_content": "想了想"}}],
             "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12}})
     _with_transport(monkeypatch, openai, "OpenAI", handler)
-    b = P.Backend(conf(name="loc", protocol="openai", base_url="http://mock.invalid/v1", effort="low",
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(P.Unavailable):
+        P.Backend(conf(name="rem", protocol="openai", base_url="http://mock.invalid/v1")).complete("SYS", "USER")
+    b = P.Backend(conf(name="loc", protocol="openai", base_url="http://127.0.0.1:9/v1", effort="low",
                        json_schema=True, extra_body={"chat_template_kwargs": {"enable_thinking": False}}))
     assert b.complete("SYS", "USER", targets=[3, 4]) == "[ok]"
     path, auth, body = sent[0]

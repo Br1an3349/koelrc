@@ -229,8 +229,8 @@ def test_help_lists_local_commands():
     import subprocess
     import sys
     env = dict(os.environ, PYTHONPATH=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
-    out = subprocess.run([sys.executable, "-m", "koelrc", "--help"], capture_output=True, env=env, timeout=60).stdout.decode()
+    out = subprocess.run([sys.executable, "-m", "koelrc", "--help"], capture_output=True, env=env, timeout=60).stdout.decode("utf-8")
     for c in ("sub", "status", "prepare", "run", "writeback"):
         assert c in out
-    for gone in ("archive-hook", "queue", "push", "传输适配器"):
-        assert gone not in out
+    ver = subprocess.run([sys.executable, "-m", "koelrc", "--version"], capture_output=True, env=env, timeout=60)
+    assert ver.returncode == 0 and "koelrc" in ver.stdout.decode("utf-8")

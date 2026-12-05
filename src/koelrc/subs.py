@@ -34,14 +34,50 @@ def clean_text(lines: list[str]) -> str:
     return " ".join(parts)
 
 
+def _score_decoded(s: str, enc: str) -> float:
+    """对无 BOM 的 cp932 与 gb18030 解码结果打分：假名与常用字库（JIS X 0208 / GB2312）加分，
+    半角片假名、私用区与控制字符扣分，避免 Shift-JIS 被 gb18030 解成生僻汉字乱码，或 GBK 被 cp932 解出半角假名。"""
+    non_ascii = [c for c in s if ord(c) >= 128]
+    if not non_ascii:
+        return 0.0
+    pts = 0.0
+    std_enc = "euc_jp" if enc == "cp932" else "gb2312"
+    for c in non_ascii:
+        o = ord(c)
+        if 0xFF61 <= o <= 0xFF9F or 0xE000 <= o <= 0xF8FF or 0x80 <= o <= 0x9F or o == 0xFFFD:
+            pts -= 4.0
+            continue
+        if 0x3040 <= o <= 0x30FF:
+            pts += 3.0
+        try:
+            c.encode(std_enc)
+            pts += 2.0
+        except UnicodeEncodeError:
+            pts -= 1.0
+    return pts / len(non_ascii)
+
+
 def read_text(path: str) -> str:
     with open(path, "rb") as f:
         raw = f.read()
-    for enc in ("utf-8-sig", "utf-16", "gb18030"):
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         try:
-            return raw.decode(enc)
+            return raw.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    cands: list[tuple[float, int, str]] = []
+    for prio, enc in ((1, "cp932"), (0, "gb18030")):
+        try:
+            s = raw.decode(enc)
+            cands.append((_score_decoded(s, enc), prio, s))
         except UnicodeDecodeError:
             continue
+    if cands:
+        return max(cands)[2]
     return raw.decode("utf-8", "replace")
 
 

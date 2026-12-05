@@ -165,7 +165,7 @@ def track_script(script_dir: str | None, stem: str) -> str | None:
     return txt or None
 
 
-def run(work: str, audios: list[str] | None, *, engine: str = "whisper-ja-b", vad: str = "asmr",
+def run(work: str, audios: list[str] | None, *, engine: str | None = None, vad: str = "asmr",
         model: str | None = None, keep_loaded: bool = False, force: str = "",
         use_glossary: bool = True, prompt_override: str | None = None,
         proofread_backend: str | None = None, translator: str = "proofread",
@@ -173,6 +173,7 @@ def run(work: str, audios: list[str] | None, *, engine: str = "whisper-ja-b", va
         out_root: str | None = None, until: str | None = None) -> list[dict]:
     """use_glossary=False：只用用户全局表、不做 R10/R11（评测基线）。prompt_override：指定 ASR 提示词（复用旧 ASR 缓存用）。
 
+    engine：None = 取配置文件 [asr] engine（没配时默认 "whisper-ja-b"）。
     proofread_backend：配置文件里的后端名（None = 按配置的 chain）| none（旧流程，不走云端校对，直接 Sakura）。
       配置有错或没配置时在 ASR 之前就抛 config.ConfigError。
     translator：proofread（校对模型顺带翻译，默认）| sakura（只用云端校对日文，中文由本地 Sakura 翻）。
@@ -186,6 +187,7 @@ def run(work: str, audios: list[str] | None, *, engine: str = "whisper-ja-b", va
         raise ValueError(f"until 只能是 None 或 'asr'，现在是 {until!r}")
     if until == "asr" and from_cache:
         raise ValueError("until='asr' 和 from_cache 不能同时用：from_cache 不跑识别")
+    engine = engine or asr.settings().engine
     if proofread_backend == "none":
         translator = "sakura"
     elif until != "asr":  # 先查校对配置（没配/配错/没 key 就在跑 ASR 之前报错），并换成实际的主后端名；只跑识别不用查
@@ -251,9 +253,10 @@ def run(work: str, audios: list[str] | None, *, engine: str = "whisper-ja-b", va
             with open(os.path.join(work, "_proof_usage.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps({"at": stage.dt.datetime.now().isoformat(timespec="seconds"),
                                     "backend": proofread_backend, "usage": P.usage_cost(du)}, ensure_ascii=False) + chr(10))
-    # ---- 阶段 B：Sakura 翻译。三种用途：旧流程（proofread=none）、translator=sakura、校对失败行的兜底
+    # ---- 阶段 B：Sakura 翻译。三种用途：旧流程（proofread=none）、translator=sakura、校对失败行的兜底（需 [sakura] enabled=true）
     model = model or translate.model_name()     # 配置 [sakura] model（默认值见 config.SakuraConf）
     mtag = model.replace("sakura-14b-qwen2.5-", "sakura-")
+    sakura_on = proofread_backend == "none" or translator == "sakura" or translate.enabled()
     need = []
     for t in tracks:
         live = t["live"]
@@ -264,7 +267,7 @@ def run(work: str, audios: list[str] | None, *, engine: str = "whisper-ja-b", va
             if translator == "sakura":  # 校对后的日文交给 Sakura
                 src = [dict(l, ja=pr[l["id"]]["ja"] or l["ja"]) for l in live]
                 suffix = ".proof"
-            else:  # 全部云端后端都失败或拒答仍未译出的行，交本地 Sakura 兜底
+            else:  # 全部云端后端都失败或拒答仍未译出的行，仅在 [sakura] enabled = true 时交本地 Sakura 兜底
                 src = [l for l in live if not pr[l["id"]]["zh"]]
                 suffix = ".fallback"
         p_zh = os.path.join(t["dir"], f"50_zh.{mtag}{suffix}.json")
@@ -272,8 +275,9 @@ def run(work: str, audios: list[str] | None, *, engine: str = "whisper-ja-b", va
                                 sorted((k, list(v)) for k, v in gl.items()), "tr-v2",
                                 [(l["id"], l["ja"]) for l in src],
                                 (translate.MAX_LINES, translate.MAX_CHARS, translate.OVERLAP))
-        t.update(sk_src=src, p_zh=p_zh, ih3=ih3, zh=None if "translate" in force else stage.fresh(p_zh, ih3))
-        if t["zh"] is None and src:
+        zh_doc = (None if "translate" in force else stage.fresh(p_zh, ih3)) if sakura_on else None
+        t.update(sk_src=src, p_zh=p_zh, ih3=ih3, zh=zh_doc)
+        if sakura_on and t["zh"] is None and src:
             need.append(t)
     if need:
         try:
@@ -464,6 +468,16 @@ def cached_tracks(work: str) -> list[dict]:
     return out
 
 
+def _batch_track_id(t: dict) -> str:
+    """Anthropic Message Batches 的 custom_id 要求匹配 ^[a-zA-Z0-9_-]{1,64}$。
+    用音轨缓存目录名生成稳定的安全前缀（加 8 位短哈希防撞名），后续由 batch_requests 拼上 -c{cno}。"""
+    import hashlib
+    raw = os.path.basename(t["dir"])
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw).strip("_-")[:24] or "tr"
+    h = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+    return f"{slug}_{h}"
+
+
 def _proofread_stage(work: str, tracks: list[dict], gl: dict, backend: str, force: str,
                      script_dir: str | None, kana: bool = False) -> None:
     from concurrent.futures import ThreadPoolExecutor
@@ -493,17 +507,27 @@ def _proofread_stage(work: str, tracks: list[dict], gl: dict, backend: str, forc
         return
     prefilled: dict[int, dict[int, str]] = {}
     if bk.batchable:  # 主后端配了 batch = true：先走 Message Batches，取回的结果再逐段校验
-        bj = [{"custom_id": f"t{n}", "lines": t["kana"]["lines"], "track": t["stem"], "ctx": t["ctx"], "gl": gl}
-              for n, t in enumerate(jobs) if not t["prior"]]  # 只补失败段的轨不值得排批处理，走同步
+        id_map: dict[str, int] = {}
+        bj = []
+        for n, t in enumerate(jobs):
+            if t["prior"]:
+                continue  # 只补失败段的轨不值得排批处理，走同步
+            tid = _batch_track_id(t)
+            id_map[tid] = n
+            bj.append({"custom_id": tid, "lines": t["kana"]["lines"], "track": t["stem"], "ctx": t["ctx"], "gl": gl})
+        state_path = os.path.join(work, "proof_batch.json")
         try:
-            got = P.run_batch(P.batch_requests(bj, bk, kana, output, cache),
-                              os.path.join(work, "proof_batch.json"), bk) if bj else {}
+            bkw = {"force": True} if "proofread" in force else {}
+            got = P.run_batch(P.batch_requests(bj, bk, kana, output, cache), state_path, bk, **bkw) if bj else {}
             for cid, text in got.items():
-                tn, cn = cid[1:].split("-c")
-                if text is not None:
-                    prefilled.setdefault(int(tn), {})[int(cn)] = text
+                tid, sep, cn = cid.rpartition("-c")
+                if sep and tid in id_map and cn.isdigit() and text is not None:
+                    prefilled.setdefault(id_map[tid], {})[int(cn)] = text
         except Exception as e:  # noqa: BLE001
-            _log(f"[{bk.name}-batch] 批处理失败，改走同步：{e!r}"[:300])
+            if os.path.isfile(state_path):
+                # 批次已提交并写入 proof_batch.json，轮询中途出错：不改走同步重复计费，抛出等重跑续接
+                raise
+            _log(f"[{bk.name}-batch] 批处理提交失败，改走同步：{e!r}"[:300])
 
     def one(nt: tuple[int, dict]) -> None:
         n, t = nt

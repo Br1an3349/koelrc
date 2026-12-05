@@ -66,7 +66,7 @@ def cmd_run(a) -> int:
 
 
 def cmd_status(a) -> int:
-    from . import works
+    from . import match, works
     lib = os.path.abspath(a.library)
     if not os.path.isdir(lib):
         print(f"找不到音乐库目录 {lib}", file=sys.stderr)
@@ -99,10 +99,17 @@ def cmd_status(a) -> int:
     print(f"\n共 {len(rows)} 部作品，{len(miss)} 部缺字幕（合计 {sum(r['missing_lrc'] for r in miss)} 个音频）。")
     if miss:
         print(f"下一步：对缺字幕的作品逐部运行 koelrc sub \"{os.path.join(lib, miss[0]['top'])}\"")
+    has_root_audio = any(match.split_ext(f)[1] in match.AUDIO_EXT for f in os.listdir(lib))
+    if (not rows and has_root_audio) or works._WORK_ID.search(os.path.basename(lib)):
+        parent = os.path.dirname(lib)
+        up = f"（例如 \"{parent}\"）" if parent and parent != lib else ""
+        print(f"提示：status 的参数应为装有多部作品的音乐库根目录{up}；"
+              f"如果 {lib} 是单部作品目录，请直接运行 koelrc sub \"{lib}\"")
     return 0
 
 
 def _print_prepare(r: dict, dry: bool) -> None:
+    pending_conv = bool(r["converted"]) and (dry or not r.get("wrote_converted", True))
     if r["converted"] and not dry and not r.get("wrote_converted", True):
         print(f"有 {len(r['converted'])} 个现成的 vtt/srt 可以直接转成 LRC；按 --no-writeback 这次没有往音乐库里写。"
               "去掉 --no-writeback 重跑，或运行 koelrc prepare，就会转换")
@@ -111,7 +118,10 @@ def _print_prepare(r: dict, dry: bool) -> None:
     for e in r["errors"]:
         print(f"  转换失败：{e['file']}：{e['error']}")
     if not r["to_recognize"]:
-        print("没有需要识别的音轨：所有音频都已有 LRC。")
+        if pending_conv:
+            print("没有需要语音识别的音轨（现成的 vtt/srt 转成 LRC 后即齐全）。")
+        else:
+            print("没有需要识别的音轨：所有音频都已有 LRC。")
         return
     print(f"要识别 {sum(t['tracks'] for t in r['to_recognize'])} 轨：")
     for t in r["to_recognize"]:
@@ -168,12 +178,17 @@ def cmd_prepare(a) -> int:
 
 def cmd_writeback(a) -> int:
     from . import works
-    _print_writeback(works.writeback(a.work, dry_run=a.dry_run), a.dry_run)
+    try:
+        _print_writeback(works.writeback(a.work, dry_run=a.dry_run), a.dry_run)
+    except RuntimeError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     return 0
 
 
 def _sub_failed(step: str, done: str, e: Exception, again: str) -> int:
-    print(f"\n出错，停在{step}：{e!r}"[:2000], file=sys.stderr)
+    msg = str(e).strip() or repr(e)
+    print(f"\n出错，停在{step}：{msg}"[:2000], file=sys.stderr)
     print(f"已经完成的：{done}", file=sys.stderr)
     print(f"重跑：{again}", file=sys.stderr)
     return 1
@@ -182,9 +197,12 @@ def _sub_failed(step: str, done: str, e: Exception, again: str) -> int:
 def cmd_sub(a) -> int:
     """一键：准备 → 识别 + 清洗 + 校对翻译 → 写回 → 人话摘要。"""
     from . import pipeline, works
+    from .config import ConfigError
     d = os.path.abspath(a.dir)
     try:
         r = works.prepare(d, convert=not a.no_writeback)
+    except ConfigError:
+        raise
     except Exception as e:  # noqa: BLE001
         return _sub_failed("第 1 步（准备）", "还没有做任何事", e, f"修好后重跑 koelrc sub \"{d}\"")
     _print_prepare(r, False)
@@ -197,7 +215,7 @@ def cmd_sub(a) -> int:
     try:
         reps = pipeline.run(work, works.local_audios(work), out_root=works.out_root(work))
     except Exception as e:  # noqa: BLE001
-        if type(e).__name__ == "ConfigError":    # 校对配置的预检在识别之前：什么都还没跑，没花钱
+        if isinstance(e, ConfigError):    # 校对配置的预检在识别之前：什么都还没跑，没花钱
             print(f"\n停在第 2 步开始之前：校对翻译的配置有问题。\n{e}", file=sys.stderr)
             print(f"已经完成的：第 1 步：{conv}识别计划已写入 {os.path.join(work, 'targets.json')}；"
                   "识别还没开始，没有调用云端模型", file=sys.stderr)
@@ -331,9 +349,10 @@ def _utf8_stdio() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
-    from . import models
-    from .config import DEVICES, ConfigError
+    from . import __version__, models
+    from .config import DEVICES, ENGINES, ConfigError
     ap = argparse.ArgumentParser(prog="koelrc")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sp = ap.add_subparsers(dest="cmd", required=True, metavar="命令")
     x = sp.add_parser("sub", help="一键给一部作品做字幕：准备 → 识别 + 校对翻译 → 把 LRC 写到音频旁边",
                       description="依次执行 prepare、run、writeback。已有 vtt/srt 的音频直接转 LRC；"
@@ -357,8 +376,8 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--audio", nargs="+",
                    help="直接指定音频，不走 targets.json（导出不能用 writeback 写回）；默认取 prepare 准备的音频，原地读取")
     x.add_argument("--brief", action="store_true", help="每轨一行摘要")
-    x.add_argument("--engine", default="whisper-ja-b", choices=["whisper-ja-b", "whisper-ja", "medium"],
-                   help="本地 ASR 模型（默认 whisper-ja-b）")
+    x.add_argument("--engine", default=None, choices=list(ENGINES),
+                   help="本地 ASR 模型（默认取配置文件 [asr] engine，未配时为 whisper-ja-b）")
     x.add_argument("--vad", default="asmr", choices=["asmr", "silero", "builtin"], help="人声检测（默认 asmr）")
     x.add_argument("--keep-loaded", action="store_true", help="用过本地 Sakura 后不卸载模型")
     x.add_argument("--force", help="逗号分隔，忽略这些阶段的缓存重做：asr,clean,proofread,translate（proofread 会重新花钱）")
@@ -420,11 +439,17 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--batch-size", type=int, default=16)
     x.set_defaults(fn=cmd_asr_worker)
     a = ap.parse_args(argv)
+    if a.cmd == "asr-worker":
+        return a.fn(a)
     from .asr import AsrFailed
     try:
         return a.fn(a)
     except ConfigError as e:  # 配置文件写错（目录、识别参数等在用到时才读）：只打印说明，不打 traceback
         print(f"配置错误：{e}", file=sys.stderr)
+        return 2
+    except FileNotFoundError as e:  # 目录、音频或 targets.json 不存在：打印清晰人话，不打 traceback
+        msg = str(e) if not isinstance(e.filename, str) else f"找不到文件或目录：{e.filename}"
+        print(msg, file=sys.stderr)
         return 2
     except AsrFailed as e:  # 本地识别失败：说明里已有报错原文和怎么修，不打 traceback
         print(str(e), file=sys.stderr)

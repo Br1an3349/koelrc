@@ -1,14 +1,15 @@
 # koelrc 配置文件示例。复制到下面任一位置，改成你实际用的模型 ID、地址和 key 来源：
 #   - 环境变量 KOELRC_CONFIG 指向的任意路径
 #   - 运行 koelrc 时所在目录下的 koelrc.toml
-#   - 用户配置目录下的 config.toml（Windows 上是 %LOCALAPPDATA%\koelrc\config.toml）
+#   - 用户配置目录下的 config.toml（Windows 上是 %LOCALAPPDATA%\koelrc\config.toml，
+#     Linux 上默认 ~/.config/koelrc/config.toml，macOS 上默认 ~/Library/Application Support/koelrc/config.toml）
 # 内容和 src/koelrc/config.py 开头的示例一致；改完运行 koelrc doctor 检查（不联网）。
-# 模型 ID、地址都是占位写法。不需要的可选项可以整行删掉。
+# `<模型 ID>` 是占位写法，必须改成实际模型 ID。不需要的可选项可以整行删掉。
 
 [proofread]
 # 按顺序尝试：第一个是主后端，其余是兜底（主后端拒答/出错/没 key 时自动换下一个）。
-# 不写 chain 就按下面 [backend.*] 定义的先后顺序。
-chain = ["main", "backup"]
+# 如需备用后端，取消下方 [backend.backup] 段的注释，并把这里改成 ["main", "backup"]。
+chain = ["main"]
 # 可选：领域提示文件（纯文本/Markdown，支持 ~；相对路径按本配置文件所在目录算）。
 # 内容原样追加到校对模型的系统提示词末尾，写「这类作品里识别器常把 A 听成 B」之类的提示。
 # 改了文件内容，已校对的轨下次运行会重新校对（会重新花钱）。配了但文件不存在算配置错误。
@@ -22,7 +23,7 @@ chain = ["main", "backup"]
 
 [backend.main]
 protocol = "anthropic"            # "anthropic"（Anthropic Messages API）或 "openai"（任何 OpenAI 兼容服务）
-model = "<模型 ID>"                # 必填
+model = "<模型 ID>"                # 必填，例如 "claude-haiku-4-5-20251001"
 base_url = ""                     # 可选；留空用 SDK 默认地址。openai 协议接本地服务或中转时必填
 api_key_env = "ANTHROPIC_API_KEY" # 从哪个环境变量读 key
 api_key_file = ""                 # 可选：key 文件路径（支持 ~）；环境变量优先
@@ -32,18 +33,19 @@ batch = false                     # 仅 anthropic：走 Message Batches（半价
 price = [0.0, 0.0]                # 可选：每百万 token 的输入/输出美元价，只用来估算花费；不填只报 token 数。
                                   # 可以再写两个数 [输入, 输出, 缓存读, 缓存写]；只写两个时缓存读写按输入价算（偏保守）
 
-[backend.backup]
-protocol = "openai"
-model = "<模型 ID>"
-base_url = "http://127.0.0.1:8080/v1"   # 例：本机的 OpenAI 兼容服务
-# 本地服务不需要 key 时，api_key_env 和 api_key_file 都不写
-json_schema = false               # 仅 openai：用 response_format 约束输出格式、把行号钉死（llama.cpp 等支持）
-extra_body = {}                   # 仅 openai：原样并进请求体，例如 { chat_template_kwargs = { enable_thinking = false } }
-refuse_on_repeated_500 = false    # 连续两次 HTTP 500 当作内容拒答（个别服务商拒答时就是这样表现的）
+# 可选备用后端：需要时取消下面整段注释，并把上方 chain 改为 ["main", "backup"]。
+# [backend.backup]
+# protocol = "openai"
+# model = "deepseek-chat"               # 例：云端模型如 "deepseek-chat"，或本机加载的模型名
+# base_url = "http://127.0.0.1:8080/v1" # 例：本机的 OpenAI 兼容服务（本机免 key 时 api_key_env 和 api_key_file 都不写）
+# json_schema = false                   # 仅 openai：用 response_format 约束输出格式、把行号钉死（llama.cpp 等支持）
+# extra_body = {}                       # 仅 openai：原样并进请求体，例如 { chat_template_kwargs = { enable_thinking = false } }
+# refuse_on_repeated_500 = false        # 连续两次 HTTP 500 当作内容拒答（个别服务商拒答时就是这样表现的）
 
 [paths]
 # 可选。三个目录各自的取值顺序：环境变量（KOELRC_DATA_DIR / KOELRC_MODELS_DIR / KOELRC_GLOSSARY_DIR）→ 这里 → 默认值。
-# 默认值都在用户数据目录下（Windows 上是 %LOCALAPPDATA%\koelrc\，运行 koelrc doctor 会打印实际位置）。
+# 默认值都在用户数据目录下（Windows 上是 %LOCALAPPDATA%\koelrc\，Linux 上默认 ~/.local/share/koelrc/，
+# macOS 上默认 ~/Library/Application Support/koelrc/；运行 koelrc doctor 会打印实际位置）。
 # 支持 ~；相对路径按本配置文件所在目录算。
 # data_dir = "~/koelrc/works"         # 工作目录：每部作品一个子目录（识别结果、缓存、导出的字幕）。默认 <用户数据目录>/works
 # models_dir = "~/koelrc/models"      # 识别模型目录，下面放 whisper-ja-1.5B-ct2/、asmr-vad-onnx/。默认 <用户数据目录>/models
@@ -51,12 +53,14 @@ refuse_on_repeated_500 = false    # 连续两次 HTTP 500 当作内容拒答（�
 
 [asr]
 # 可选：本地识别参数。不写就用默认值（16 GB 显存的 NVIDIA 显卡跑默认配置；koelrc doctor 会按显存给建议）。
+# engine = "whisper-ja-b"  # 识别模型："whisper-ja-b"（默认，批量解码）、"whisper-ja"（逐块解码）或 "medium"（faster-whisper 通用 medium）
 # device = "cuda"          # "cuda"（NVIDIA 显卡）或 "cpu"（不需要显卡，但非常慢）
 # compute_type = "float16" # 原样交给 faster-whisper / CTranslate2，例如 "float16"、"int8_float16"、"int8"、"float32"
 # batch_size = 16          # 批量解码一次送几块（只对默认的 --engine whisper-ja-b 生效）；调小省显存
 
 [sakura]
-# 可选：离线兜底（本地 Sakura 翻译，经 LM Studio）。不用离线兜底就不用管。
+# 可选：离线兜底（本地 Sakura 翻译，经 LM Studio）。默认关闭，设为 enabled = true 才会在云端全败时自动调 LM Studio。
+# enabled = false                      # 设为 true 才启用离线兜底自动启动 LM Studio 并加载模型
 # base_url = "http://127.0.0.1:12306"  # LM Studio 服务地址（koelrc 需要时会用 lms 在这个端口启动服务）
 # model = "sakura-14b-qwen2.5-v1.0"    # LM Studio 里的模型名
 # lms = ""                             # LM Studio 命令行工具 lms 的路径；留空自动找（PATH 里的 lms，或 ~/.lmstudio/bin/lms）

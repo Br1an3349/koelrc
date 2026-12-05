@@ -20,6 +20,10 @@ from . import glossary as G
 # lms 路径：配置 [sakura] lms → 自动找。默认值见 config.SakuraConf。
 
 
+def enabled() -> bool:
+    return C.current().sakura.enabled
+
+
 def base_url() -> str:
     return (os.environ.get("KOELRC_LMS_URL") or "").strip().rstrip("/") or C.current().sakura.base_url
 
@@ -57,9 +61,17 @@ _KANA = re.compile(r"[぀-ヿ]")
 
 
 # ---------------------------------------------------------------- LM Studio
+LMS_TIMEOUT = 60
+
+
+def _lms_run(*args: str, timeout: int = LMS_TIMEOUT) -> tuple[int, str]:
+    r = subprocess.run([lms_path(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout)
+    return r.returncode, r.stdout + r.stderr
+
+
 def _lms(*args: str) -> str:
-    r = subprocess.run([lms_path(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return r.stdout + r.stderr
+    return _lms_run(*args)[1]
 
 
 def loaded_models() -> list[str]:
@@ -73,15 +85,20 @@ def loaded_models() -> list[str]:
 def ensure_loaded(model: str | None = None) -> bool:
     """返回 True 表示是本流水线加载的（结束后应卸载）。"""
     model = model or model_name()
-    if "running" not in _lms("server", "status").lower():
-        _lms("server", "start", "--port", port())
+    _, st = _lms_run("server", "status")
+    if "running" not in st.lower():
+        rc, start_out = _lms_run("server", "start", "--port", port())
+        if rc != 0 and "running" not in _lms_run("server", "status")[1].lower():
+            raise RuntimeError(f"启动 LM Studio 服务失败（退出码 {rc}）：{start_out.strip()[-500:]}")
     loaded = loaded_models()
     if model in loaded:
         return False
     others = [m for m in loaded if m != model and "embed" not in m]
     if others:
         raise RuntimeError(f"LM Studio 里已加载其他模型 {others}，为免显存冲突请先卸载（流水线不动别人加载的模型）")
-    out = _lms("load", model, "--gpu", "max", "-c", str(CTX * PARALLEL), "--parallel", str(PARALLEL), "-y")
+    rc, out = _lms_run("load", model, "--gpu", "max", "-c", str(CTX * PARALLEL), "--parallel", str(PARALLEL), "-y")
+    if rc != 0:
+        raise RuntimeError(f"加载 {model} 失败（退出码 {rc}）：{out.strip()[-500:]}")
     for _ in range(120):
         if model in loaded_models():
             return True

@@ -10,7 +10,6 @@ build/
 
 # Local runtime artifacts, models, and credentials
 models/
-asub_data/
 *.local.toml
 .env
 *_api_key

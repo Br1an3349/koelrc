@@ -44,7 +44,6 @@ def split_long(text: str, limit: int = MAX_CHARS) -> list[str]:
 
 
 def to_lrc(cues: list[Cue], *, blank_gap: float | None = DEFAULT_BLANK_GAP, max_chars: int = MAX_CHARS) -> str:
-    # TODO(next-session): implement --bilingual {off,dup-timestamp,inline} and speaker prefixes per ARCHITECTURE.md
     cues = sorted(cues, key=lambda c: c.start)
     rows: list[tuple[float, str]] = []
     for i, c in enumerate(cues):

@@ -4,16 +4,17 @@
 查找顺序（找到第一个就用，不合并）：
 1. 环境变量 KOELRC_CONFIG 指向的文件（指了但文件不存在算配置错误）
 2. 当前目录下的 koelrc.toml
-3. 用户配置目录下的 config.toml（`user_path()`；Windows 上是 %LOCALAPPDATA%\\koelrc\\config.toml）
+3. 用户配置目录下的 config.toml（`user_path()`；Windows 上是 %LOCALAPPDATA%\\koelrc\\config.toml，
+   Linux 上默认 ~/.config/koelrc/config.toml，macOS 上默认 ~/Library/Application Support/koelrc/config.toml）
 都没有就是「未配置」：没有任何校对后端，`koelrc run` 会在开始识别前报错并说明怎么配。
 
-完整示例（模型 ID、地址都是占位写法，换成你实际用的）：
+完整示例（`<模型 ID>` 是占位写法，必须改成你实际用的模型 ID）：
 
 ```toml
 [proofread]
 # 按顺序尝试：第一个是主后端，其余是兜底（主后端拒答/出错/没 key 时自动换下一个）。
-# 不写 chain 就按下面 [backend.*] 定义的先后顺序。
-chain = ["main", "backup"]
+# 如需备用后端，取消下方 [backend.backup] 段的注释，并把这里改成 ["main", "backup"]。
+chain = ["main"]
 # 可选：领域提示文件（纯文本/Markdown，支持 ~；相对路径按本配置文件所在目录算）。
 # 内容原样追加到校对模型的系统提示词末尾，写「这类作品里识别器常把 A 听成 B」之类的提示。
 # 改了文件内容，已校对的轨下次运行会重新校对（会重新花钱）。配了但文件不存在算配置错误。
@@ -27,7 +28,7 @@ chain = ["main", "backup"]
 
 [backend.main]
 protocol = "anthropic"            # "anthropic"（Anthropic Messages API）或 "openai"（任何 OpenAI 兼容服务）
-model = "<模型 ID>"                # 必填
+model = "<模型 ID>"                # 必填，例如 "claude-haiku-4-5-20251001"
 base_url = ""                     # 可选；留空用 SDK 默认地址。openai 协议接本地服务或中转时必填
 api_key_env = "ANTHROPIC_API_KEY" # 从哪个环境变量读 key
 api_key_file = ""                 # 可选：key 文件路径（支持 ~）；环境变量优先
@@ -37,18 +38,19 @@ batch = false                     # 仅 anthropic：走 Message Batches（半价
 price = [0.0, 0.0]                # 可选：每百万 token 的输入/输出美元价，只用来估算花费；不填只报 token 数。
                                   # 可以再写两个数 [输入, 输出, 缓存读, 缓存写]；只写两个时缓存读写按输入价算（偏保守）
 
-[backend.backup]
-protocol = "openai"
-model = "<模型 ID>"
-base_url = "http://127.0.0.1:8080/v1"   # 例：本机的 OpenAI 兼容服务
-# 本地服务不需要 key 时，api_key_env 和 api_key_file 都不写
-json_schema = false               # 仅 openai：用 response_format 约束输出格式、把行号钉死（llama.cpp 等支持）
-extra_body = {}                   # 仅 openai：原样并进请求体，例如 { chat_template_kwargs = { enable_thinking = false } }
-refuse_on_repeated_500 = false    # 连续两次 HTTP 500 当作内容拒答（个别服务商拒答时就是这样表现的）
+# 可选备用后端：需要时取消下面整段注释，并把上方 chain 改为 ["main", "backup"]。
+# [backend.backup]
+# protocol = "openai"
+# model = "deepseek-chat"               # 例：云端模型如 "deepseek-chat"，或本机加载的模型名
+# base_url = "http://127.0.0.1:8080/v1" # 例：本机的 OpenAI 兼容服务（本机免 key 时 api_key_env 和 api_key_file 都不写）
+# json_schema = false                   # 仅 openai：用 response_format 约束输出格式、把行号钉死（llama.cpp 等支持）
+# extra_body = {}                       # 仅 openai：原样并进请求体，例如 { chat_template_kwargs = { enable_thinking = false } }
+# refuse_on_repeated_500 = false        # 连续两次 HTTP 500 当作内容拒答（个别服务商拒答时就是这样表现的）
 
 [paths]
 # 可选。三个目录各自的取值顺序：环境变量（KOELRC_DATA_DIR / KOELRC_MODELS_DIR / KOELRC_GLOSSARY_DIR）→ 这里 → 默认值。
-# 默认值都在用户数据目录下（Windows 上是 %LOCALAPPDATA%\\koelrc\\，运行 koelrc doctor 会打印实际位置）。
+# 默认值都在用户数据目录下（Windows 上是 %LOCALAPPDATA%\\koelrc\\，Linux 上默认 ~/.local/share/koelrc/，
+# macOS 上默认 ~/Library/Application Support/koelrc/；运行 koelrc doctor 会打印实际位置）。
 # 支持 ~；相对路径按本配置文件所在目录算。
 # data_dir = "~/koelrc/works"         # 工作目录：每部作品一个子目录（识别结果、缓存、导出的字幕）。默认 <用户数据目录>/works
 # models_dir = "~/koelrc/models"      # 识别模型目录，下面放 whisper-ja-1.5B-ct2/、asmr-vad-onnx/。默认 <用户数据目录>/models
@@ -56,12 +58,14 @@ refuse_on_repeated_500 = false    # 连续两次 HTTP 500 当作内容拒答（�
 
 [asr]
 # 可选：本地识别参数。不写就用默认值（16 GB 显存的 NVIDIA 显卡跑默认配置；koelrc doctor 会按显存给建议）。
+# engine = "whisper-ja-b"  # 识别模型："whisper-ja-b"（默认，批量解码）、"whisper-ja"（逐块解码）或 "medium"（faster-whisper 通用 medium）
 # device = "cuda"          # "cuda"（NVIDIA 显卡）或 "cpu"（不需要显卡，但非常慢）
 # compute_type = "float16" # 原样交给 faster-whisper / CTranslate2，例如 "float16"、"int8_float16"、"int8"、"float32"
 # batch_size = 16          # 批量解码一次送几块（只对默认的 --engine whisper-ja-b 生效）；调小省显存
 
 [sakura]
-# 可选：离线兜底（本地 Sakura 翻译，经 LM Studio）。不用离线兜底就不用管。
+# 可选：离线兜底（本地 Sakura 翻译，经 LM Studio）。默认关闭，设为 enabled = true 才会在云端全败时自动调 LM Studio。
+# enabled = false                      # 设为 true 才启用离线兜底自动启动 LM Studio 并加载模型
 # base_url = "http://127.0.0.1:12306"  # LM Studio 服务地址（koelrc 需要时会用 lms 在这个端口启动服务）
 # model = "sakura-14b-qwen2.5-v1.0"    # LM Studio 里的模型名
 # lms = ""                             # LM Studio 命令行工具 lms 的路径；留空自动找（PATH 里的 lms，或 ~/.lmstudio/bin/lms）
@@ -73,12 +77,14 @@ anthropic 协议既不写 api_key_env 也不写 api_key_file 时，交给 anthro
 from __future__ import annotations
 
 import os
+import re
 import threading
 import tomllib
 from dataclasses import dataclass, field
 
 PROTOCOLS = ("anthropic", "openai")
 OUTPUTS = ("full", "changed")  # [proofread] output 的取值，第一个是默认
+ENGINES = ("whisper-ja-b", "whisper-ja", "medium")
 LOCAL_NAME = "koelrc.toml"
 ENV = "KOELRC_CONFIG"
 RESERVED = ("none",)  # `--proofread none` 表示不走云端校对，不能拿来当后端名
@@ -114,14 +120,22 @@ class AsrConf:
     device: str = "cuda"
     compute_type: str = "float16"
     batch_size: int = 16
+    engine: str = "whisper-ja-b"
+
+
+Asr = AsrConf
 
 
 @dataclass(frozen=True)
 class SakuraConf:
-    """[sakura]：离线兜底（LM Studio + Sakura）。lms 为空 = 自动找。"""
+    """[sakura]：离线兜底（LM Studio + Sakura）。enabled 默认关；lms 为空 = 自动找。"""
     base_url: str = "http://127.0.0.1:12306"
     model: str = "sakura-14b-qwen2.5-v1.0"
     lms: str = ""
+    enabled: bool = False
+
+
+Sakura = SakuraConf
 
 
 @dataclass(frozen=True)
@@ -260,8 +274,12 @@ def parse(data: dict, path: str = "<配置>") -> Config:
         if proto not in PROTOCOLS:
             raise bad(where, f"的 protocol = {proto!r} 不对：只能是 \"anthropic\" 或 \"openai\""
                              "（OpenAI 兼容的服务，包括本地模型服务，都写 \"openai\"）。")
-        if not (b.get("model") or "").strip():
-            raise bad(where, "缺 model：填服务商给的模型 ID，例如 model = \"<模型 ID>\"。")
+        model = (b.get("model") or "").strip()
+        if not model:
+            raise bad(where, "缺 model：填服务商给的模型 ID，例如 model = \"claude-haiku-4-5-20251001\"。")
+        if re.fullmatch(r"<.*>", model):
+            raise bad(where, f"的 model = {model!r} 仍是示例里的占位写法，请改成实际使用的模型 ID"
+                             "（例如 \"claude-haiku-4-5-20251001\" 或 \"deepseek-chat\"）。")
         if "max_tokens" in b and b["max_tokens"] <= 0:
             raise bad(where, f"的 max_tokens 必须是正整数，现在是 {b['max_tokens']}。")
         if b.get("batch") and proto != "anthropic":
@@ -338,9 +356,12 @@ def _parse_paths(data: dict, path: str, bad) -> dict[str, str]:
 
 
 def _parse_asr(data: dict, bad) -> AsrConf:
-    sec = _section(data, "asr", {"device": str, "compute_type": str, "batch_size": int}, bad)
+    sec = _section(data, "asr", {"device": str, "compute_type": str, "batch_size": int, "engine": str}, bad)
     if "device" in sec and sec["device"] not in DEVICES:
         raise bad("[asr]", f"的 device = {sec['device']!r} 不对：只能是 \"cuda\"（NVIDIA 显卡）或 \"cpu\"。")
+    if "engine" in sec and sec["engine"].strip() not in ENGINES:
+        opts = "、".join(f'"{x}"' for x in ENGINES)
+        raise bad("[asr]", f"的 engine = {sec['engine']!r} 不对：只能是 {opts}。")
     if "compute_type" in sec and not sec["compute_type"].strip():
         raise bad("[asr]", "的 compute_type 是空的：删掉这一行用默认值 \"float16\"，或写一个 CTranslate2 支持的类型。")
     if "batch_size" in sec and sec["batch_size"] < 1:
@@ -349,8 +370,13 @@ def _parse_asr(data: dict, bad) -> AsrConf:
 
 
 def _parse_sakura(data: dict, bad) -> SakuraConf:
-    sec = _section(data, "sakura", {"base_url": str, "model": str, "lms": str}, bad)
-    kw = {k: v.strip() for k, v in sec.items() if v.strip()}
+    sec = _section(data, "sakura", {"enabled": bool, "base_url": str, "model": str, "lms": str}, bad)
+    kw: dict = {}
+    for k, v in sec.items():
+        if isinstance(v, bool):
+            kw[k] = v
+        elif v.strip():
+            kw[k] = v.strip()
     if "lms" in kw:
         kw["lms"] = os.path.expanduser(kw["lms"])
     if "base_url" in kw:
