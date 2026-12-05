@@ -837,6 +837,24 @@ def batch_requests_hash(reqs: list[dict]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def abandon_batch(state_path: str, backend: Backend) -> None:
+    """批处理出错、调用方要改走同步时用：取消 state_path 里记的批次并删掉状态文件。
+    取消不了（比如断网，或批次已经结束）就留着状态文件，下次以相同请求重跑会续接。"""
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            bid = json.load(f).get("batch_id")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return
+    if not bid:
+        return
+    try:
+        backend._run(lambda cl: cl.messages.batches.cancel(bid))
+        os.remove(state_path)
+        _log(f"[{backend.name}{BATCH_SUFFIX}] 已取消批次 {bid}")
+    except Exception as e:  # noqa: BLE001
+        _log(f"[{backend.name}{BATCH_SUFFIX}] 批次 {bid} 没能取消，状态文件保留：{e!r}"[:300])
+
+
 def run_batch(reqs: list[dict], state_path: str, backend: Backend, *,
               force: bool = False) -> dict[str, str | None]:
     """用 backend 提交（或续接 state_path 里已提交的）批次，等它结束，返回 {custom_id: 正文 | None}。

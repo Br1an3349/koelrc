@@ -361,3 +361,16 @@ def test_hints_example_exists_and_usable(tmp_path, monkeypatch):
     h = os.path.join(ROOT, "examples", "hints.example.md")
     use_cfg(tmp_path, monkeypatch, f"[proofread]\nhints_file = {json.dumps(h)}\n" + CFG)
     assert "常把" in P.system_for()
+
+
+def test_series_name_allows_dots_and_colons_but_not_paths():
+    """系列名只拦能跳出 series 目录的写法；标题里常见的省略号、冒号照常可用。"""
+    from koelrc.config import ConfigError
+    for ok in ("星の図書館", "あの...の話", "a..b", "Re:Zero", "：全角"):
+        assert G._check_series(f" {ok} ") == ok
+    for bad in ("", "  ", ".", "..", "../x", "a/b", "a" + chr(92) + "b", ".." + chr(92) + "x"):
+        with pytest.raises(ConfigError):
+            G._check_series(bad)
+    if os.name == "nt":
+        with pytest.raises(ConfigError):
+            G._check_series("C:x")

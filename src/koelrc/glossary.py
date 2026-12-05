@@ -71,10 +71,12 @@ def read_galtransl(path: str, source: str = "community") -> dict[str, Entry]:
 
 
 def _check_series(series: str) -> str:
+    """系列名会拼成 <词表目录>/series/<系列名>.tsv，所以只拦能跳出这个目录的写法：路径分隔符、盘符、单独的 . 和 ..。
+    名字里面的省略号（...）和冒号是标题里常见的写法，不拦。"""
     s = series.strip()
-    if not s or "/" in s or "\\" in s or ":" in s or ".." in s or s == ".":
+    if not s or "/" in s or "\\" in s or s in (".", "..") or os.path.splitdrive(s)[0]:
         from .config import ConfigError
-        raise ConfigError(f"系列名 {series!r} 不合法：不能包含路径分隔符（/ 或 \\）、冒号或 '..'。"
+        raise ConfigError(f"系列名 {series!r} 不合法：不能包含路径分隔符（/ 或 \\）或盘符，也不能是 . 或 ..。"
                           "请只写系列本身的名字（对应 glossary/series/<系列名>.tsv）。")
     return s
 

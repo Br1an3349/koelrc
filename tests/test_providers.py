@@ -561,7 +561,7 @@ def test_run_batch_sdk_error_classified(fake_sdk, tmp_path):
 
 
 def test_pipeline_uses_batch_when_primary_has_batch_and_force_ignores_stale_batch(fake_sdk, tmp_path, monkeypatch):
-    """主后端 batch = true：pipeline 走批处理；--force proofread 时即使残留旧 proof_batch.json 也重新提交，不回放旧批次。"""
+    """主后端 batch = true：pipeline 走批处理；批处理出错就取消批次改走同步；--force proofread 时残留的 proof_batch.json 不续接。"""
     from koelrc import pipeline, stage, translate
     monkeypatch.setattr(P, "BATCH_POLL_S", 0)
     write_cfg(tmp_path / "c.toml", '[backend.main]\nprotocol = "anthropic"\nmodel = "m"\napi_key_env = "KOELRC_BKEY"\nbatch = true\n',
@@ -574,7 +574,8 @@ def test_pipeline_uses_batch_when_primary_has_batch_and_force_ignores_stale_batc
     stage.write(str(td / "40_lines.json"), "clean", "h1", {"lines": lines})
 
     created_batches = []
-    fail_retrieve_once = {"on": False}
+    cancelled = []
+    flags = {"fail_retrieve": False, "fail_cancel": False, "sync": False}
 
     class DynamicBatches:
         def create(self, requests):
@@ -582,10 +583,14 @@ def test_pipeline_uses_batch_when_primary_has_batch_and_force_ignores_stale_batc
             return SimpleNamespace(id=f"msgbatch_{len(created_batches)}")
 
         def retrieve(self, bid):
-            if fail_retrieve_once["on"]:
-                fail_retrieve_once["on"] = False
+            if flags["fail_retrieve"]:
                 raise P.TechFail("interrupted")
             return SimpleNamespace(id=bid, processing_status="ended", request_counts={"processing": 0})
+
+        def cancel(self, bid):
+            if flags["fail_cancel"]:
+                raise P.TechFail("offline")
+            cancelled.append(bid)
 
         def results(self, bid):
             zh = f"批次{bid}喜欢"
@@ -601,25 +606,49 @@ def test_pipeline_uses_batch_when_primary_has_batch_and_force_ignores_stale_batc
         orig_init(self, *a, **kw)
         self.messages.batches = DynamicBatches()
 
+    def sync_complete(self, *a, **k):
+        assert flags["sync"], "no sync call"
+        return json.dumps([{"i": i, "ja": f"すき{i}", "zh": "同步喜欢"} for i in range(3)], ensure_ascii=False)
+
     monkeypatch.setattr(FakeSDKClient, "__init__", init_with_batches)
-    monkeypatch.setattr(P.Backend, "complete", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no sync call")))
+    monkeypatch.setattr(P.Backend, "complete", sync_complete)
     monkeypatch.setattr(translate, "ensure_loaded", lambda m: (_ for _ in ()).throw(AssertionError("no sakura")))
+    state = tmp_path / "proof_batch.json"
+
+    def final_zh():
+        fin = json.loads((td / "60_final.json").read_text(encoding="utf-8"))
+        return {x["zh_by"] for x in fin["lines"]}, fin["lines"][0]["zh"]
+
     reps = pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False)
     assert len(created_batches) == 1 and reps[0]["untranslated"] == 0
-    assert not (tmp_path / "proof_batch.json").exists()
-    fin = json.loads((td / "60_final.json").read_text(encoding="utf-8"))
-    assert {x["zh_by"] for x in fin["lines"]} == {"main-batch"} and fin["lines"][0]["zh"] == "批次msgbatch_1喜欢"
+    assert not state.exists()
+    assert final_zh() == ({"main-batch"}, "批次msgbatch_1喜欢")
 
-    # 让真实 run_batch 提交并落盘 proof_batch.json 后中断，再传 --force proofread 重跑：必须新提交而非续接旧批次
+    # 批次已提交、轮询出错：取消这个批次、删掉状态文件，改走同步把这一轨做完（不中断整次运行）
     (td / "45_proof.main.json").unlink()
-    fail_retrieve_once["on"] = True
-    with pytest.raises(P.TechFail, match="interrupted"):
-        pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False)
-    assert len(created_batches) == 2 and (tmp_path / "proof_batch.json").exists()
+    flags.update(fail_retrieve=True, sync=True)
+    reps = pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False)
+    assert len(created_batches) == 2 and cancelled == ["msgbatch_2"] and not state.exists()
+    assert reps[0]["untranslated"] == 0 and final_zh() == ({"main"}, "同步喜欢")
+
+    # 取消也失败（比如断网）：状态文件留着。之后 --force proofread 重跑必须新提交，不续接留下的那个批次
+    (td / "45_proof.main.json").unlink()
+    flags.update(fail_cancel=True)
+    pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False)
+    assert len(created_batches) == 3 and cancelled == ["msgbatch_2"]
+    assert json.loads(state.read_text(encoding="utf-8"))["batch_id"] == "msgbatch_3"
+    flags.update(fail_retrieve=False, fail_cancel=False, sync=False)
     pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False, force="proofread")
-    assert len(created_batches) == 3 and not (tmp_path / "proof_batch.json").exists()
-    fin2 = json.loads((td / "60_final.json").read_text(encoding="utf-8"))
-    assert fin2["lines"][0]["zh"] == "批次msgbatch_3喜欢"
+    assert len(created_batches) == 4 and not state.exists()
+    assert final_zh() == ({"main-batch"}, "批次msgbatch_4喜欢")
+
+    # 旧版本留下的状态文件（没有 requests_hash）加上新批次提交失败：照样改走同步，不报错
+    (td / "45_proof.main.json").unlink()
+    state.write_text(json.dumps({"batch_id": "msgbatch_old", "backend": "main", "custom_ids": ["t0-c0"]}), encoding="utf-8")
+    monkeypatch.setattr(DynamicBatches, "create", lambda self, requests: (_ for _ in ()).throw(P.TechFail("create failed")))
+    flags.update(sync=True)
+    reps = pipeline.run(str(tmp_path), None, from_cache=True, use_glossary=False)
+    assert reps[0]["untranslated"] == 0 and final_zh() == ({"main"}, "同步喜欢")
 
 
 # ---------------------------------------------------------------- 真 SDK + 假传输层（不联网）：确认参数名、流式和响应解析与 SDK 对得上

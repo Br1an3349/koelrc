@@ -524,10 +524,10 @@ def _proofread_stage(work: str, tracks: list[dict], gl: dict, backend: str, forc
                 if sep and tid in id_map and cn.isdigit() and text is not None:
                     prefilled.setdefault(id_map[tid], {})[int(cn)] = text
         except Exception as e:  # noqa: BLE001
-            if os.path.isfile(state_path):
-                # 批次已提交并写入 proof_batch.json，轮询中途出错：不改走同步重复计费，抛出等重跑续接
-                raise
-            _log(f"[{bk.name}-batch] 批处理提交失败，改走同步：{e!r}"[:300])
+            # 批处理优先，出任何错都改走同步。已经提交的批次先取消，免得同步重做一遍之后它还在后台跑完并计费
+            #（Ctrl-C 不走这里：状态文件留着，以相同请求重跑会续接）
+            P.abandon_batch(state_path, bk)
+            _log(f"[{bk.name}-batch] 批处理失败，改走同步：{e!r}"[:300])
 
     def one(nt: tuple[int, dict]) -> None:
         n, t = nt
