@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "koelrc"
+version = "0.1.0.dev0"
+description = "Japanese audio drama subtitles: local ASR, LLM proofreading and translation, LRC/SRT export"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "koelrc contributors" }]
+# Lower bounds are the versions this was developed against (Python 3.13, Windows, CUDA).
+# Nothing older has been tested.
+dependencies = [
+    "anthropic>=2.14",     # proofread backends with protocol = "anthropic" (incl. Message Batches)
+    "openai>=3.60",        # protocol = "openai": any OpenAI-compatible service
+    "platformdirs>=4.14",  # location of the per-user config file
+    "httpx>=0.28",         # local Sakura translation (LM Studio)
+    "rapidfuzz>=3.14",
+]
+
+[project.optional-dependencies]
+# Local speech recognition (needs an NVIDIA GPU with CUDA; see docs for model downloads)
+asr = [
+    "faster-whisper>=1.2.1",
+    "av>=18",              # koelrc decodes audio itself, so both PyAV 18 and 19 work (faster-whisper 1.2.1's own decoder breaks on 19)
+    # cuBLAS for CTranslate2 on Windows; koelrc adds its folder to the recognition worker's search path.
+    "nvidia-cublas-cu12; sys_platform == 'win32'",
+    "onnxruntime>=1.29",
+    "numpy>=2",
+]
+# Kana readings: `koelrc run --kana` and the reading-CER metric in `koelrc eval`. Off by default:
+# an ablation showed no measurable benefit for proofreading. pykakasi is GPL-3.0-or-later.
+kana = ["pykakasi>=2.3"]
+dev = ["pytest>=9", "pykakasi>=2.3"]
+
+[project.scripts]
+koelrc = "koelrc.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/koelrc"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

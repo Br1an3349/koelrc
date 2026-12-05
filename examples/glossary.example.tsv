@@ -1,0 +1,9 @@
+# 词表格式（TSV，6 列）：原文	译文	备注	kind	source	readings
+# kind: name（主要角色进 ASR prompt） / name-minor（次要角色，不进 ASR prompt，防误导主角名） / place / term / cv / generic
+# source: official / user / work / series
+# readings: | 分隔的平假名/片假名读音与常见 ASR 同音误识写法，用于 R10 译前纠错
+美咲	美咲	主角，学生会副会长	name	work	ミサキ|みさき|御咲|見咲
+白石	白石	次要角色（不进 ASR prompt）	name-minor	work	シライシ|しらいし|白井石
+スターライト学園	星光学院	故事发生地	place	official	スターライトがくえん
+魔導契約	魔导契约	核心设定专有名词	term	official	まどうけいやく|魔道契約
+佐藤さくら	佐藤さくら	声优名保留原文	cv	work

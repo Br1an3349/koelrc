@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+
+# Local runtime artifacts, models, and credentials
+models/
+asub_data/
+*.local.toml
+.env
+*_api_key
+
+# A config file kept in the working directory (see AGENTS.md section 6)
+koelrc.toml

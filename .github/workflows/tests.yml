@@ -1,0 +1,47 @@
+# 两件事：
+# 1. 每次推送和 PR 跑单元测试（不联网、不需要显卡）。
+# 2. 每周用「当时最新」的依赖全新安装一次，跑测试和音频解码自检。
+#    依赖只写了下限，上游发新版时这里最先发现不兼容（2026-12 的 PyAV 19 就是这样的情况）。
+# 这个文件写好时还没有在 GitHub 上实际跑过，第一次推送后要看一眼结果。
+name: tests
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"   # 每周一 04:17 UTC
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q
+
+  latest-deps:
+    # 装上识别依赖的最新版（不需要显卡就能装），确认能 import、能解码、doctor 能跑。
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -e ".[asr,dev]"
+      - run: python -m pip freeze
+      - run: python -m pytest -q
+      - name: decode self-check
+        run: python -c "import faster_whisper, ctranslate2, onnxruntime; from koelrc import doctor; e = doctor._decode_check(); print(e or 'decode ok'); raise SystemExit(1 if e else 0)"
