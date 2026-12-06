@@ -84,33 +84,27 @@ It also takes care of a few other things:
 
 ### Install
 
-koelrc has no installer and does not download models by itself. Your AI coding assistant does the installation:
+koelrc has no installer and does not download models by itself. The recommended way is to hand the installation to your agent:
 
-1. Get the repository onto your computer.
-
-   ```text
-   git clone https://github.com/Br1an3349/koelrc
-   ```
-
-2. Open your assistant in that folder and send it this sentence. It is in Chinese because `AGENTS.md` is; an English request works too.
+1. Open your harness or agent and send it this sentence. It is in Chinese because `AGENTS.md` is; an English request works too.
 
    ```text
-   把这个仓库的 AGENTS.md 读一遍，按里面的步骤把 koelrc 装好，直到 koelrc doctor 全部通过；需要我决定的事先问我。
+   把Br1an3349/koelrc这个仓库的 AGENTS.md 读一遍，按里面的步骤把 koelrc 装好，直到 koelrc doctor 全部通过；需要我决定的事先问我。
    ```
 
-   In English: "Read AGENTS.md in this repository and install koelrc by following it, until `koelrc doctor` passes everything. Ask me first about anything I need to decide."
+   In English: "Read AGENTS.md in the Br1an3349/koelrc repository and install koelrc by following it, until `koelrc doctor` passes everything. Ask me first about anything I need to decide."
 
-3. Answer its questions and wait for it to finish:
+2. Answer its questions and wait for it to finish:
    - whether to use the default recognition model (its upstream declares no license, see [Known limitations](#known-limitations));
    - which service to use for proofreading and translation, and where the key comes from;
    - where your music library is and which work to do first;
    - whether it may write subtitle files into your library.
 
-The assistant installs the Python packages, downloads the recognition models and writes the config file, running `koelrc doctor` after each step. The install counts as done when every check passes and one real track has been transcribed.
+Following those instructions, the agent installs the Python packages, downloads the recognition models and writes the config file on its own, running `koelrc doctor` after each step. The install counts as done when every check passes and one real track has been transcribed.
 
 ### Usage
 
-The easiest way is to tell your assistant "make subtitles for the work in such-and-such folder". It will run:
+The easiest way is to tell your agent "make subtitles for the work in such-and-such folder". It will run:
 
 ```text
 koelrc sub "<work folder>"
