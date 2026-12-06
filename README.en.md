@@ -71,11 +71,11 @@ It also takes care of a few other things:
 
 - Existing vtt/srt subtitles in the work are converted to LRC and are not transcribed again.
 - When the same content exists in several versions (with and without sound effects, different formats), it is transcribed once and the subtitles are copied to every version's folder.
-- If a run fails halfway, running the same command again skips what is already done and does not pay for it twice.
+- If a run fails halfway, running the same command again skips the tracks that are already finished, and they are not billed again. The track that was in progress when the run stopped, and any passages whose proofreading failed last time, are sent again.
 
 ### What you need
 
-- A computer with an NVIDIA GPU and Python 3.11 or newer. The default settings need up to about 12.5 GB of free VRAM. The low-memory settings need 4.5 to 6.5 GB, so an 8 GB card works. `koelrc doctor` suggests settings for your card.
+- A computer with an NVIDIA GPU and Python 3.11 or newer. The default settings need up to about 12.5 GB of free VRAM. The low-memory settings need 4.5 to 6.5 GB, so an 8 GB card should work. That is worked out from measurements on a 16 GB card; it has not been tried on an 8 GB card. `koelrc doctor` suggests settings for your card.
 - About 3.2 GB of disk space for the two recognition models.
 - An API key for an LLM service, used for proofreading and translation. Any service that speaks the Anthropic protocol or is OpenAI-compatible will do, including a model running on your own machine or elsewhere on your network. koelrc is not tied to any provider. You choose the service and the model, and you pay for what you use.
 
@@ -146,7 +146,7 @@ To get names and proper nouns right more often, put a description of the work (`
 - Recognition runs on your own computer. No audio is uploaded.
 - Proofreading and translation send text to the LLM service you configured: the transcribed lines, the description of the work, the glossary, and the script if you supplied one. With a model on your own machine, none of it leaves the machine.
 - The cost depends on the length of the work and the model you pick, so no figure is given here. Token usage for every run is logged in `_proof_usage.jsonl` in the working directory, and if you put prices in the config it estimates the spend.
-- After you change the glossary, the description or the domain hints, the affected tracks are proofread again and billed again. Rerunning the same command without changes is not.
+- After you change the glossary, the description or the domain hints, the affected tracks are proofread again and billed again. If you change none of these and only rerun the same command, finished tracks are not billed again; only the track that was interrupted and the passages that failed last time are sent again.
 
 ### Known limitations
 
@@ -159,7 +159,7 @@ To get names and proper nouns right more often, put a description of the work (`
 | No accuracy figures here | Quality has been compared systematically on one work only, which is too little to promise anything | The experiments and the method are in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md), section 2. You can measure on your own works |
 | Unknown whether it works on Linux or macOS | Untested. On Linux, `koelrc doctor` does not check the GPU runtime libraries either | After installing, transcribe one real track and go by that. See [`AGENTS.md` section 7](AGENTS.md#7-给一部作品做字幕) |
 | A cloud OpenAI-compatible service may reject some parameters | The OpenAI-compatible protocol has been tested against one local server only, and providers do not all accept the same parameters | Try `koelrc doctor --test-backend` first. Please open an issue if it fails |
-| The default recognition model has no stated license | Its upstream declares none | Whether to use it is your decision. To avoid it, set `engine = "medium"` under `[asr]` in the config to use the general faster-whisper model. The two have not been properly compared |
+| The default recognition model has no stated license | Its upstream declares none | Whether to use it is your decision. To avoid it, set `engine = "medium"` under `[asr]` in the config to use the general faster-whisper model `Systran/faster-whisper-medium` (about 1.5 GB, MIT according to its model card; see [`AGENTS.md` section 4](AGENTS.md#4-模型) for where to put it). The two have not been properly compared |
 
 ### FAQ
 
@@ -172,7 +172,7 @@ You can set `device = "cpu"` in the config, but this recognition model is very s
 <details>
 <summary>Is 8 GB of VRAM enough?</summary>
 
-Yes. The low-memory settings (`compute_type = "int8_float16"`, `batch_size = 4`) need about 4.5 GB free. On the two tracks we tested, their error rate was about the same as the default settings. The full table is in [`AGENTS.md` section 5](AGENTS.md#5-显存和识别参数).
+It should be, going by the measurements, but it has not been tried on an 8 GB card. The low-memory settings (`compute_type = "int8_float16"`, `batch_size = 4`) need about 4.5 GB free. That figure is the increase in VRAM use measured on a 16 GB card, plus a 0.5 GB margin. On the two tracks we tested, their error rate was about the same as the default settings. The full table is in [`AGENTS.md` section 5](AGENTS.md#5-显存和识别参数).
 </details>
 
 <details>

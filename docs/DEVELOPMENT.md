@@ -77,7 +77,7 @@ python -m pytest -q
 - **`asr.decode`** 的做法与 faster-whisper 的解码函数相同（重采样成 16 kHz 单声道），输出逐位一致。
 - **默认识别模型**（`TransWithAI/whisper-ja-1.5B-ct2`，转换自 `efwkjn/whisper-ja-1.5B`）的模型卡没有声明协议。本仓库不分发任何模型权重，文档里要写明这一点，由用户自己决定用不用。
 - **ASMR 人声检测模型**的权重在 Hugging Face 模型卡上标注 MIT。
-- **为什么直接用两个官方 SDK**：统一封装库里，LiteLLM 的 PyPI 包在 2026 年两次被投毒；any-llm 只是在官方 SDK 外面再包一层。只接两种协议时，自己写两个薄适配更省心。
+- **为什么直接用两个官方 SDK**：统一封装库里，LiteLLM 在 2026 年两次有带恶意代码的版本发到 PyPI：3 月的 1.82.7 和 1.82.8（见 [Datadog 的分析](https://securitylabs.datadoghq.com/articles/litellm-compromised-pypi-teampcp-supply-chain-campaign/)），10 月的 1.107.0（见 [LiteLLM 的事故说明](https://docs.litellm.ai/blog/security-incident-oct-21-2026)）；any-llm 只是在官方 SDK 外面再包一层。只接两种协议时，自己写两个薄适配更省心。
 
 ## 5. 验证过什么，没验证过什么
 

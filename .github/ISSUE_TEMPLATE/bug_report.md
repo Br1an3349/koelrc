@@ -22,6 +22,8 @@ labels: bug
 
 **`koelrc doctor --json` 的输出 / Output of `koelrc doctor --json`**
 
+<!-- 输出里的路径通常带着你的系统用户名，贴之前请换掉。 The paths in the output usually contain your system user name. Replace it before pasting. -->
+
 ```json
 
 ```
