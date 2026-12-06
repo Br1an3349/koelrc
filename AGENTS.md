@@ -78,7 +78,7 @@ pip install -e ".[asr]" -c constraints-known-good.txt
 - 2026-12-05 核对的权重文件大小：`model.bin` 是 3087284237 字节，`model.onnx` 是 119137398 字节。`doctor` 会对照这两个数，对不上给 `warn`（可能下载没完成，也可能上游更新了模型）。
 - 每个文件都可以用 `https://huggingface.co/<仓库>/resolve/main/<文件名>` 直接下载，也可以用 Hugging Face 的命令行工具。
 
-用户不接受默认识别模型时：在配置文件的 `[asr]` 段加一行 `engine = "medium"`（单次运行也可传 `koelrc run --engine medium`），改用 faster-whisper 的通用 medium 模型（放在模型目录的 `faster-whisper-medium` 子目录下）。设好 `engine = "medium"` 后，`koelrc doctor` 会改为检查 `faster-whisper-medium` 而不再要求 `whisper-ja-1.5B-ct2`，`koelrc sub` 也会按 `medium` 运行。它不是为日语专门训练的，效果没有在这个工具里和默认模型认真比较过。
+用户不接受默认识别模型时：在配置文件的 `[asr]` 段加一行 `engine = "medium"`（单次运行也可传 `koelrc run --engine medium`），改用 faster-whisper 的通用 medium 模型。它放在模型目录的 `faster-whisper-medium` 子目录下，取自 Hugging Face 仓库 `Systran/faster-whisper-medium`（`openai/whisper-medium` 转换成的 CTranslate2 格式），必须有的文件是 `model.bin`、`config.json`、`tokenizer.json`、`vocabulary.txt`，约 1.5 GB，模型卡标注的许可是 MIT（2026-12-06 核对；`model.bin` 是 1527906378 字节）。`tokenizer.json` 不能省：缺了它，faster-whisper 加载时会联网去取别的分词器。设好 `engine = "medium"` 后，`koelrc doctor` 会改为检查 `faster-whisper-medium` 而不再要求 `whisper-ja-1.5B-ct2`，`koelrc sub` 也会按 `medium` 运行。它不是为日语专门训练的，效果没有在这个工具里和默认模型认真比较过。
 
 ## 5. 显存和识别参数
 

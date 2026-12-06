@@ -41,11 +41,17 @@ ASMR_VAD = ModelSpec(
     repo="TransWithAI/Whisper-Vad-EncDec-ASMR-onnx", source="Hugging Face 仓库 TransWithAI/Whisper-Vad-EncDec-ASMR-onnx",
     files=("model.onnx",), weights="model.onnx", min_bytes=50 << 20,
     license="MIT（模型卡标注）", size="约 0.12 GB", required=True, exact_bytes=119137398)
+# 第三项于 2026-12-06 核对：仓库名取自 faster-whisper 自己的模型表（"medium" → Systran/faster-whisper-medium），
+# 文件清单、大小和协议取自 Hugging Face API。必需文件就是 faster-whisper 下载这个仓库时会取的那几个
+# （它的 allow_patterns 是 config.json、preprocessor_config.json、model.bin、tokenizer.json、vocabulary.*，
+# 这个仓库里没有 preprocessor_config.json，缺了也照常用默认值）。tokenizer.json 不在目录里时，faster-whisper
+# 会联网去取 openai/whisper-tiny 的分词器，所以把它列为必需。
 MEDIUM = ModelSpec(
     key="medium", purpose="可选识别模型（--engine medium）", dirname="faster-whisper-medium",
-    repo="", source="见 faster-whisper 文档（它的 medium 模型的 CTranslate2 格式）",
-    files=("model.bin", "config.json"), weights="model.bin", min_bytes=100 << 20,
-    license="见上游", size="", required=False)
+    repo="Systran/faster-whisper-medium",
+    source="Hugging Face 仓库 Systran/faster-whisper-medium（openai/whisper-medium 转换成的 CTranslate2 格式）",
+    files=("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"), weights="model.bin", min_bytes=1 << 30,
+    license="MIT（模型卡标注）", size="约 1.5 GB", required=False, exact_bytes=1527906378)
 
 SPECS = {s.key: s for s in (WHISPER_JA, ASMR_VAD, MEDIUM)}
 # --engine → 用哪个模型。whisper-ja-b 和 whisper-ja 是同一个模型，前者把 VAD 块成批解码。

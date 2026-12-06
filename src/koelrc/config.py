@@ -35,8 +35,9 @@ api_key_file = ""                 # 可选：key 文件路径（支持 ~）；�
 max_tokens = 32000                # 单次回答的输出上限
 effort = "low"                    # 可选。anthropic → output_config.effort；openai → reasoning_effort
 batch = false                     # 仅 anthropic：走 Message Batches（半价、异步，可能要等几小时）
-price = [0.0, 0.0]                # 可选：每百万 token 的输入/输出美元价，只用来估算花费；不填只报 token 数。
-                                  # 可以再写两个数 [输入, 输出, 缓存读, 缓存写]；只写两个时缓存读写按输入价算（偏保守）
+# price = [<输入价>, <输出价>]    # 可选：每百万 token 的输入/输出美元价，只用来估算花费。不写就只报 token 数。
+#                                 #       填你所用模型的实际单价（数字）；写成 0 会把花费算成 0 美元。
+#                                 #       可以再写两个数 [输入, 输出, 缓存读, 缓存写]；只写两个时缓存读写按输入价算（偏保守）
 
 # 可选备用后端：需要时取消下面整段注释，并把上方 chain 改为 ["main", "backup"]。
 # [backend.backup]

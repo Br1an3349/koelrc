@@ -162,7 +162,8 @@ def test_docstring_example_parses():
     cfg = C.parse(data, "example")
     assert cfg.chain == ("main",)
     m = cfg.backends["main"]
-    assert (m.protocol, m.effort, m.max_tokens, m.batch, m.price) == ("anthropic", "low", 32000, False, (0.0, 0.0))
+    # price 在示例里是注释掉的：照抄示例的用户只看到 token 数，不会看到一个算成 0 的花费
+    assert (m.protocol, m.effort, m.max_tokens, m.batch, m.price) == ("anthropic", "low", 32000, False, None)
 
 
 def test_chain_defaults_to_definition_order():

@@ -217,7 +217,10 @@ def test_model_specs_facts():
     assert "没有声明协议" in M.WHISPER_JA.license
     assert M.ASMR_VAD.repo == "TransWithAI/Whisper-Vad-EncDec-ASMR-onnx" and M.ASMR_VAD.files == ("model.onnx",)
     assert M.ASMR_VAD.license.startswith("MIT")
-    assert M.MEDIUM.repo == "" and "faster-whisper" in M.MEDIUM.source and not M.MEDIUM.required
+    assert M.MEDIUM.repo == "Systran/faster-whisper-medium" and M.MEDIUM.dirname == "faster-whisper-medium"
+    assert M.MEDIUM.files == ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
+    assert M.MEDIUM.license.startswith("MIT") and not M.MEDIUM.required
+    assert M.MEDIUM.min_bytes < M.MEDIUM.exact_bytes
     assert {e: s.key for e, s in M.ENGINE_MODEL.items()} == {"whisper-ja-b": "whisper-ja", "whisper-ja": "whisper-ja",
                                                             "medium": "medium"}
 
@@ -310,12 +313,29 @@ def test_doctor_medium_engine_needs_no_whisper_ja(tmp_path, monkeypatch):
     monkeypatch.setattr(doctor, "_has", lambda m: True)
     monkeypatch.setattr(doctor, "_decode_check", lambda: "")
     monkeypatch.setattr(doctor, "_find_cublas", lambda: "x/cublas64_12.dll")
-    monkeypatch.setattr(M, "ASMR_VAD", replace(M.ASMR_VAD, exact_bytes=0))
+    for k in ("MEDIUM", "ASMR_VAD"):              # 造的权重文件只有下限那么大，不核对精确字节数
+        monkeypatch.setattr(M, k, replace(getattr(M, k), exact_bytes=0))
     for s in (M.MEDIUM, M.ASMR_VAD):
         _fill(m_dir / s.dirname, s)
     rep = doctor.Report()
     assert doctor.check_asr(rep) is True
     assert all(c["status"] != "fail" for c in rep.checks)
+
+
+def test_doctor_medium_engine_missing_model_says_where_to_get_it(tmp_path, monkeypatch):
+    m_dir = tmp_path / "models"
+    monkeypatch.setenv("KOELRC_MODELS_DIR", str(m_dir))
+    use_cfg(tmp_path, monkeypatch, '[asr]\nengine = "medium"\n')
+    _gpu(monkeypatch, 16.0, 14.0)
+    monkeypatch.setattr(doctor, "_has", lambda m: True)
+    monkeypatch.setattr(doctor, "_decode_check", lambda: "")
+    monkeypatch.setattr(doctor, "_find_cublas", lambda: "x/cublas64_12.dll")
+    _fill(m_dir / M.MEDIUM.dirname, M.MEDIUM, skip=("tokenizer.json",))
+    rep = doctor.Report()
+    assert doctor.check_asr(rep) is False
+    m = _checks(rep)["asr.model.medium"]
+    assert m["status"] == "fail" and m["data"]["state"] == "incomplete" and m["data"]["missing"] == ["tokenizer.json"]
+    assert "Systran/faster-whisper-medium" in m["fix"] and "vocabulary.txt" in m["fix"] and "MIT" in m["fix"]
 
 
 @pytest.mark.parametrize("total,free,status,word", [(16.0, 14.0, "ok", "够"), (16.0, 6.0, "warn", "别的程序占着"),
