@@ -31,7 +31,7 @@ asr = [
     "onnxruntime>=1.29",
     "numpy>=2",
 ]
-# Kana readings: `koelrc run --kana` and the reading-CER metric in `koelrc eval`. Off by default:
+# Kana readings for `koelrc run --kana` (and a reading-based error metric used in development). Off by default:
 # an ablation showed no measurable benefit for proofreading. pykakasi is GPL-3.0-or-later.
 kana = ["pykakasi>=2.3"]
 dev = ["pytest>=9", "pykakasi>=2.3", "numpy>=2"]
@@ -45,6 +45,23 @@ koelrc = "koelrc.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/koelrc"]
+
+# Allowlist for the source archive. Hatchling honours .gitignore but not .git/info/exclude,
+# so anything kept out of Git only locally would otherwise end up in the sdist.
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src",
+    "tests",
+    "examples",
+    "docs",
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "constraints-known-good.txt",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
