@@ -173,10 +173,22 @@ _cur_lock = threading.Lock()
 _cur: dict = {"key": object(), "cfg": None}
 
 
+def stamp(path: str | None) -> tuple:
+    """缓存用的配置文件指纹：路径 + 文件内容。不用修改时间：同一个时钟刻度里连写两次，修改时间不会变，
+    缓存就会一直拿着旧配置（Windows 上的时钟刻度可以有十几毫秒）。配置文件很小，每次读一遍不费事。"""
+    if not path:
+        return (None, None)
+    try:
+        with open(path, "rb") as f:
+            return (path, f.read())
+    except OSError:
+        return (path, None)  # 读不了：交给 load 报出带说明的错误
+
+
 def current() -> Config:
-    """按查找顺序读当前配置；按「路径 + 修改时间」缓存。没有配置文件时返回空配置（全部默认值）。"""
+    """按查找顺序读当前配置；按「路径 + 文件内容」缓存。没有配置文件时返回空配置（全部默认值）。"""
     path = find()
-    key = (path, os.stat(path).st_mtime_ns if path else None)
+    key = stamp(path)
     with _cur_lock:
         if _cur["key"] != key:
             _cur.update(key=key, cfg=load(path) if path else Config(None))

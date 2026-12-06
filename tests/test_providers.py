@@ -263,10 +263,16 @@ def test_registry_reuses_backends_until_file_changes(tmp_path, monkeypatch):
     write_cfg(p, MIN, monkeypatch)
     a = P.chain()[0]
     assert P.chain()[0] is a
-    write_cfg(p, MIN.replace('"m"', '"m2"'))
+    assert C.current().backends[P.chain()[0].name].model == "m"
+    # 同一个时钟刻度里连写两次，修改时间不会变（CI 的 Windows 机器上真的碰到过）。这里把修改时间钉回原值，
+    # 模拟这种情况：缓存必须看内容，不能只看修改时间。
     import os
-    os.utime(p, ns=(time.time_ns(), time.time_ns() + 10_000_000))
+    st = os.stat(p)
+    write_cfg(p, MIN.replace('"m"', '"m2"'))
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert os.stat(p).st_mtime_ns == st.st_mtime_ns
     assert P.chain()[0].model == "m2"
+    assert C.current().backends[P.chain()[0].name].model == "m2"
 
 
 # ---------------------------------------------------------------- 请求参数

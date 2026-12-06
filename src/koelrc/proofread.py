@@ -363,9 +363,9 @@ _reg: dict = {"key": object(), "cfg": None, "backends": {}}
 
 
 def _registry() -> tuple[C.Config, dict[str, Backend]]:
-    """当前配置和后端。按「配置文件路径 + 修改时间」缓存：文件没变就复用同一批 Backend（和它们的 SDK client）。"""
+    """当前配置和后端。按「配置文件路径 + 文件内容」缓存：文件没变就复用同一批 Backend（和它们的 SDK client）。"""
     path = C.find()
-    key = (path, os.stat(path).st_mtime_ns if path else None)
+    key = C.stamp(path)
     with _reg_lock:
         if _reg["key"] != key:
             cfg = C.load(path) if path else C.Config(None)
