@@ -84,7 +84,7 @@ koelrc 的名字是 koe（日语的「声」）加 LRC（字幕文件的格式�
 
 koelrc 没有安装程序，也不会自己下载模型。推荐将安装交给你的 Agent：
 
-1. 在这个目录里打开你的助手，把下面这句话发给它。
+1. 打开你的Harness/Agent，把下面这句话发给它。
 
    ```text
    把Br1an3349/keolrc这个仓库的 AGENTS.md 读一遍，按里面的步骤把 koelrc 装好，直到 koelrc doctor 全部通过；需要我决定的事先问我。
