@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 840 344" width="840" height="344" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="koelrc-arch-en-light-title koelrc-arch-en-light-desc" id="architecture-en-light-root">
+  <title id="koelrc-arch-en-light-title">How koelrc processes a work</title>
+  <desc id="koelrc-arch-en-light-desc">A work folder goes through prepare, local recognition, LLM proofreading and translation, and export, and the LRC is then written next to the audio. The glossary and work notes feed both recognition and proofreading. On an error or a refusal koelrc retries, splits the chunk or moves to the next backend, and keeps the Japanese line if nothing works.</desc>
+  <defs>
+      <style>#architecture-en-light-root .diagram-container { width: 100%; overflow-x: auto; }</style>
+    <marker id="architecture-en-light-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#57606a"/>
+    </marker>
+    <marker id="architecture-en-light-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+    </marker>
+    <marker id="architecture-en-light-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#57606a"/>
+    </marker>
+  </defs>
+
+  <!-- 1. Outer Canvas -->
+  <rect width="100%" height="100%" rx="10" fill="#f6f8fa"/>
+  <rect x="0.5" y="0.5" width="839" height="343" rx="9.5" fill="none" stroke="#d0d7de" stroke-width="1"/>
+
+  <!-- 2. Stage Cache Zone (<work>/) -->
+  <rect x="204" y="20" width="432" height="268" rx="8" fill="#1f2328" fill-opacity="0.025" stroke="#d0d7de" stroke-width="1" stroke-dasharray="4,3"/>
+  <rect x="240" y="14" width="148" height="12" rx="2" fill="#f6f8fa"/>
+  <text x="314" y="23" fill="#57606a" font-size="8" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.08em">WORK DIR · CACHED RESULTS</text>
+
+  <!-- 3. Orthogonal Connectors (drawn before nodes) -->
+  <!-- Source -> Prepare -->
+  <line x1="102" y1="188" x2="102" y2="136" stroke="#bf4520" stroke-width="1.4" marker-end="url(#architecture-en-light-arrow-accent)"/>
+  <!-- Prepare -> Local ASR -->
+  <line x1="180" y1="92" x2="220" y2="92" stroke="#bf4520" stroke-width="1.4" marker-end="url(#architecture-en-light-arrow-accent)"/>
+  <!-- Local ASR -> 60-line Proofread (Focal In) -->
+  <line x1="400" y1="92" x2="432" y2="92" stroke="#bf4520" stroke-width="1.4" marker-end="url(#architecture-en-light-arrow-accent)"/>
+  <!-- Glossary -> Local ASR (main names only, -minor excluded) -->
+  <line x1="296" y1="188" x2="296" y2="136" stroke="#57606a" stroke-width="1.2" marker-end="url(#architecture-en-light-arrow)"/>
+  <!-- Glossary -> Proofread (full 4-layer glossary + context) -->
+  <path d="M 368,188 V 170 Q 368,162 376,162 H 460 Q 468,162 468,154 V 136" fill="none" stroke="#57606a" stroke-width="1.2" marker-end="url(#architecture-en-light-arrow)"/>
+  <!-- Proofread -> Fallback (on validation fail / refusal) -->
+  <line x1="524" y1="136" x2="524" y2="188" stroke="#57606a" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#architecture-en-light-arrow)"/>
+  <!-- Fallback -> Proofread (resolved or keep JP + review.md) -->
+  <line x1="576" y1="188" x2="576" y2="136" stroke="#57606a" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#architecture-en-light-arrow)"/>
+  <!-- Proofread -> Export (Focal Out) -->
+  <line x1="620" y1="92" x2="660" y2="92" stroke="#bf4520" stroke-width="1.4" marker-end="url(#architecture-en-light-arrow-accent)"/>
+  <!-- Export -> Atomic Writeback (Focal Out) -->
+  <line x1="738" y1="136" x2="738" y2="188" stroke="#bf4520" stroke-width="1.4" marker-end="url(#architecture-en-light-arrow-accent)"/>
+
+  <!-- 4. Nodes -->
+  <!-- Node: Audio Editions -->
+  <rect x="24" y="188" width="156" height="84" rx="6" fill="#f6f8fa"/>
+  <rect x="24" y="188" width="156" height="84" rx="6" fill="#f0f3f6" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="32" y="196" width="56" height="14" rx="2" fill="none" stroke="#d0d7de" stroke-width="0.8"/>
+  <text x="60" y="206" fill="#57606a" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SOURCE</text>
+  <text x="102" y="228" fill="#1f2328" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Work folder</text>
+  <text x="102" y="246" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Audio is read only</text>
+  <text x="102" y="260" fill="#57606a" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">audio · existing vtt/srt</text>
+  <!-- Node: Variant Selection -->
+  <rect x="24" y="48" width="156" height="88" rx="6" fill="#f6f8fa"/>
+  <rect x="24" y="48" width="156" height="88" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="32" y="56" width="60" height="14" rx="2" fill="none" stroke="#d0d7de" stroke-width="0.8"/>
+  <text x="62" y="66" fill="#57606a" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">01 PREPARE</text>
+  <text x="102" y="88" fill="#1f2328" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Prepare</text>
+  <text x="102" y="106" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Reuse subs, skip copies</text>
+  <text x="102" y="122" fill="#57606a" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">targets.json</text>
+  <!-- Node: Subprocess Batch ASR -->
+  <rect x="220" y="48" width="180" height="88" rx="6" fill="#f6f8fa"/>
+  <rect x="220" y="48" width="180" height="88" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="228" y="56" width="72" height="14" rx="2" fill="none" stroke="#d0d7de" stroke-width="0.8"/>
+  <text x="264" y="66" fill="#57606a" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">02 LOCAL ASR</text>
+  <text x="310" y="88" fill="#1f2328" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Local recognition</text>
+  <text x="310" y="106" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Japanese text, rule cleanup</text>
+  <text x="310" y="122" fill="#57606a" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">whisper-ja · ASMR VAD</text>
+  <!-- Node: 4-Layer Glossary -->
+  <rect x="220" y="188" width="180" height="84" rx="6" fill="#f6f8fa"/>
+  <rect x="220" y="188" width="180" height="84" rx="6" fill="#f0f3f6" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="228" y="196" width="56" height="14" rx="2" fill="none" stroke="#d0d7de" stroke-width="0.8"/>
+  <text x="256" y="206" fill="#57606a" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">GLOSSARY</text>
+  <text x="310" y="228" fill="#1f2328" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Glossary and work notes</text>
+  <text x="310" y="246" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Minor names skip recognition</text>
+  <text x="310" y="260" fill="#57606a" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">glossary.tsv · context.md</text>
+  <!-- Node: 60-Line Joint Proofread -->
+  <rect x="432" y="48" width="188" height="88" rx="6" fill="#f6f8fa"/>
+  <rect x="432" y="48" width="188" height="88" rx="6" fill="#bf4520" fill-opacity="0.08" stroke="#bf4520" stroke-width="1.5"/>
+  <rect x="440" y="56" width="72" height="14" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8"/>
+  <text x="476" y="66" fill="#bf4520" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">03 PROOFREAD</text>
+  <text x="526" y="88" fill="#1f2328" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Proofread and translate</text>
+  <text x="526" y="106" fill="#1f2328" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Fix errors, then translate</text>
+  <text x="526" y="122" fill="#bf4520" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">60 lines · 8 before, 4 after</text>
+  <!-- Node: Fallback Guardrails -->
+  <rect x="432" y="188" width="188" height="84" rx="6" fill="#f6f8fa"/>
+  <rect x="432" y="188" width="188" height="84" rx="6" fill="#ffffff" stroke="#57606a" stroke-width="1"/>
+  <rect x="440" y="196" width="56" height="14" rx="2" fill="none" stroke="#d0d7de" stroke-width="0.8"/>
+  <text x="468" y="206" fill="#57606a" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">FALLBACK</text>
+  <text x="526" y="228" fill="#1f2328" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">On error or refusal</text>
+  <text x="526" y="246" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Retry, split, next backend</text>
+  <text x="526" y="260" fill="#57606a" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">else keep Japanese · review.md</text>
+  <!-- Node: Dual Export & QA -->
+  <rect x="660" y="48" width="156" height="88" rx="6" fill="#f6f8fa"/>
+  <rect x="660" y="48" width="156" height="88" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="668" y="56" width="56" height="14" rx="2" fill="none" stroke="#d0d7de" stroke-width="0.8"/>
+  <text x="696" y="66" fill="#57606a" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">04 EXPORT</text>
+  <text x="738" y="88" fill="#1f2328" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Export</text>
+  <text x="738" y="106" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Chinese LRC, JA/ZH SRT</text>
+  <text x="738" y="122" fill="#57606a" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">out/ · review.md</text>
+  <!-- Node: Atomic Writeback -->
+  <rect x="660" y="188" width="156" height="84" rx="6" fill="#f6f8fa"/>
+  <rect x="660" y="188" width="156" height="84" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="668" y="196" width="72" height="14" rx="2" fill="none" stroke="#d0d7de" stroke-width="0.8"/>
+  <text x="704" y="206" fill="#57606a" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">05 WRITEBACK</text>
+  <text x="738" y="228" fill="#1f2328" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Write next to audio</text>
+  <text x="738" y="246" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">Never replaces your subs</text>
+  <text x="738" y="260" fill="#57606a" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">push.json lists its files</text>
+
+  <!-- 5. Bottom Legend Strip -->
+  <line x1="24" y1="304" x2="816" y2="304" stroke="#d0d7de" stroke-width="1"/>
+
+  <line x1="28" y1="324" x2="52" y2="324" stroke="#bf4520" stroke-width="1.6" marker-end="url(#architecture-en-light-arrow-accent)"/>
+  <text x="60" y="328" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Main flow</text>
+
+  <line x1="236" y1="324" x2="260" y2="324" stroke="#57606a" stroke-width="1.2" marker-end="url(#architecture-en-light-arrow)"/>
+  <text x="268" y="328" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Glossary and notes</text>
+
+  <line x1="376" y1="324" x2="400" y2="324" stroke="#57606a" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#architecture-en-light-arrow)"/>
+  <text x="408" y="328" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Only on error or refusal</text>
+
+  <rect x="612" y="317" width="16" height="12" rx="2" fill="#1f2328" fill-opacity="0.025" stroke="#d0d7de" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="636" y="328" fill="#57606a" font-size="11.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Cached, skipped on rerun</text>
+</svg>

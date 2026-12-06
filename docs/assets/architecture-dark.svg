@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 840 344" width="840" height="344" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="koelrc-arch-dark-title koelrc-arch-dark-desc" id="architecture-dark-root">
+  <title id="koelrc-arch-dark-title">koelrc 的处理流程</title>
+  <desc id="koelrc-arch-dark-desc">作品目录依次经过准备、本地识别、大模型校对并翻译、导出，最后把 LRC 写到音频旁边。词表和作品背景同时交给识别和校对；校对出错或被拒答时会重试、拆小或换下一个后端，都不行就保留日文。</desc>
+  <defs>
+      <style>#architecture-dark-root .diagram-container { width: 100%; overflow-x: auto; }</style>
+    <marker id="architecture-dark-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#8b949e"/>
+    </marker>
+    <marker id="architecture-dark-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#f08a59"/>
+    </marker>
+    <marker id="architecture-dark-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#8b949e"/>
+    </marker>
+  </defs>
+
+  <!-- 1. Outer Canvas -->
+  <rect width="100%" height="100%" rx="10" fill="#161b22"/>
+  <rect x="0.5" y="0.5" width="839" height="343" rx="9.5" fill="none" stroke="#30363d" stroke-width="1"/>
+
+  <!-- 2. Stage Cache Zone (<work>/) -->
+  <rect x="204" y="20" width="432" height="268" rx="8" fill="#e6edf3" fill-opacity="0.03" stroke="#30363d" stroke-width="1" stroke-dasharray="4,3"/>
+  <rect x="240" y="14" width="148" height="12" rx="2" fill="#161b22"/>
+  <text x="314" y="23" fill="#8b949e" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">工作目录 · 结果有缓存</text>
+
+  <!-- 3. Orthogonal Connectors (drawn before nodes) -->
+  <!-- Source -> Prepare -->
+  <line x1="102" y1="188" x2="102" y2="136" stroke="#f08a59" stroke-width="1.4" marker-end="url(#architecture-dark-arrow-accent)"/>
+  <!-- Prepare -> Local ASR -->
+  <line x1="180" y1="92" x2="220" y2="92" stroke="#f08a59" stroke-width="1.4" marker-end="url(#architecture-dark-arrow-accent)"/>
+  <!-- Local ASR -> 60-line Proofread (Focal In) -->
+  <line x1="400" y1="92" x2="432" y2="92" stroke="#f08a59" stroke-width="1.4" marker-end="url(#architecture-dark-arrow-accent)"/>
+  <!-- Glossary -> Local ASR (main names only, -minor excluded) -->
+  <line x1="296" y1="188" x2="296" y2="136" stroke="#8b949e" stroke-width="1.2" marker-end="url(#architecture-dark-arrow)"/>
+  <!-- Glossary -> Proofread (full 4-layer glossary + context) -->
+  <path d="M 368,188 V 170 Q 368,162 376,162 H 460 Q 468,162 468,154 V 136" fill="none" stroke="#8b949e" stroke-width="1.2" marker-end="url(#architecture-dark-arrow)"/>
+  <!-- Proofread -> Fallback (on validation fail / refusal) -->
+  <line x1="524" y1="136" x2="524" y2="188" stroke="#8b949e" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#architecture-dark-arrow)"/>
+  <!-- Fallback -> Proofread (resolved or keep JP + review.md) -->
+  <line x1="576" y1="188" x2="576" y2="136" stroke="#8b949e" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#architecture-dark-arrow)"/>
+  <!-- Proofread -> Export (Focal Out) -->
+  <line x1="620" y1="92" x2="660" y2="92" stroke="#f08a59" stroke-width="1.4" marker-end="url(#architecture-dark-arrow-accent)"/>
+  <!-- Export -> Atomic Writeback (Focal Out) -->
+  <line x1="738" y1="136" x2="738" y2="188" stroke="#f08a59" stroke-width="1.4" marker-end="url(#architecture-dark-arrow-accent)"/>
+
+  <!-- 4. Nodes -->
+  <!-- Node: 多版本音频目录 -->
+  <rect x="24" y="188" width="156" height="84" rx="6" fill="#161b22"/>
+  <rect x="24" y="188" width="156" height="84" rx="6" fill="#1c2128" stroke="#30363d" stroke-width="1"/>
+  <rect x="32" y="196" width="56" height="14" rx="2" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <text x="60" y="206" fill="#8b949e" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SOURCE</text>
+  <text x="102" y="228" fill="#e6edf3" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">作品目录</text>
+  <text x="102" y="246" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">音频只读，不复制</text>
+  <text x="102" y="260" fill="#8b949e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">音频 · 现成的 vtt/srt</text>
+  <!-- Node: 变体择优准备 -->
+  <rect x="24" y="48" width="156" height="88" rx="6" fill="#161b22"/>
+  <rect x="24" y="48" width="156" height="88" rx="6" fill="#21262d" stroke="#30363d" stroke-width="1"/>
+  <rect x="32" y="56" width="60" height="14" rx="2" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <text x="62" y="66" fill="#8b949e" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">01 PREPARE</text>
+  <text x="102" y="88" fill="#e6edf3" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">准备</text>
+  <text x="102" y="106" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">转现成字幕 · 挑一个版本</text>
+  <text x="102" y="122" fill="#8b949e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">targets.json</text>
+  <!-- Node: 单子进程批量识别 -->
+  <rect x="220" y="48" width="180" height="88" rx="6" fill="#161b22"/>
+  <rect x="220" y="48" width="180" height="88" rx="6" fill="#21262d" stroke="#30363d" stroke-width="1"/>
+  <rect x="228" y="56" width="72" height="14" rx="2" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <text x="264" y="66" fill="#8b949e" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">02 LOCAL ASR</text>
+  <text x="310" y="88" fill="#e6edf3" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">本地识别</text>
+  <text x="310" y="106" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">得到日文 · 规则清洗</text>
+  <text x="310" y="122" fill="#8b949e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">whisper-ja · ASMR VAD</text>
+  <!-- Node: 四层词表与配角隔离 -->
+  <rect x="220" y="188" width="180" height="84" rx="6" fill="#161b22"/>
+  <rect x="220" y="188" width="180" height="84" rx="6" fill="#1c2128" stroke="#30363d" stroke-width="1"/>
+  <rect x="228" y="196" width="56" height="14" rx="2" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <text x="256" y="206" fill="#8b949e" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">GLOSSARY</text>
+  <text x="310" y="228" fill="#e6edf3" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">词表和作品背景</text>
+  <text x="310" y="246" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">次要角色名不交给识别</text>
+  <text x="310" y="260" fill="#8b949e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">glossary.tsv · context.md</text>
+  <!-- Node: 60 行滑窗联合校译 -->
+  <rect x="432" y="48" width="188" height="88" rx="6" fill="#161b22"/>
+  <rect x="432" y="48" width="188" height="88" rx="6" fill="#f08a59" fill-opacity="0.13" stroke="#f08a59" stroke-width="1.5"/>
+  <rect x="440" y="56" width="72" height="14" rx="2" fill="none" stroke="#f08a59" stroke-width="0.8"/>
+  <text x="476" y="66" fill="#f08a59" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">03 PROOFREAD</text>
+  <text x="526" y="88" fill="#e6edf3" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">大模型校对并翻译</text>
+  <text x="526" y="106" fill="#e6edf3" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">先改听错的字 · 再译成中文</text>
+  <text x="526" y="122" fill="#f08a59" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">60 行一段 · 带前 8 行后 4 行</text>
+  <!-- Node: 多后端降级护栏 -->
+  <rect x="432" y="188" width="188" height="84" rx="6" fill="#161b22"/>
+  <rect x="432" y="188" width="188" height="84" rx="6" fill="#21262d" stroke="#8b949e" stroke-width="1"/>
+  <rect x="440" y="196" width="56" height="14" rx="2" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <text x="468" y="206" fill="#8b949e" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">FALLBACK</text>
+  <text x="526" y="228" fill="#e6edf3" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">出错或拒答时</text>
+  <text x="526" y="246" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">重试 · 拆小 · 换下一个后端</text>
+  <text x="526" y="260" fill="#8b949e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">都不行就保留日文 · review.md</text>
+  <!-- Node: 双格式字幕与质检 -->
+  <rect x="660" y="48" width="156" height="88" rx="6" fill="#161b22"/>
+  <rect x="660" y="48" width="156" height="88" rx="6" fill="#21262d" stroke="#30363d" stroke-width="1"/>
+  <rect x="668" y="56" width="56" height="14" rx="2" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <text x="696" y="66" fill="#8b949e" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">04 EXPORT</text>
+  <text x="738" y="88" fill="#e6edf3" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">导出</text>
+  <text x="738" y="106" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">中文 LRC · 日汉双语 SRT</text>
+  <text x="738" y="122" fill="#8b949e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">out/ · review.md</text>
+  <!-- Node: 原子分发写回 -->
+  <rect x="660" y="188" width="156" height="84" rx="6" fill="#161b22"/>
+  <rect x="660" y="188" width="156" height="84" rx="6" fill="#21262d" stroke="#30363d" stroke-width="1"/>
+  <rect x="668" y="196" width="72" height="14" rx="2" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <text x="704" y="206" fill="#8b949e" font-size="7.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle" letter-spacing="0.06em">05 WRITEBACK</text>
+  <text x="738" y="228" fill="#e6edf3" font-size="13" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">写到音频旁边</text>
+  <text x="738" y="246" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" text-anchor="middle">不覆盖你已有的字幕</text>
+  <text x="738" y="260" fill="#8b949e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" text-anchor="middle">push.json 记着写过的文件</text>
+
+  <!-- 5. Bottom Legend Strip -->
+  <line x1="24" y1="304" x2="816" y2="304" stroke="#30363d" stroke-width="1"/>
+
+  <line x1="28" y1="324" x2="52" y2="324" stroke="#f08a59" stroke-width="1.6" marker-end="url(#architecture-dark-arrow-accent)"/>
+  <text x="60" y="328" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">主流程</text>
+
+  <line x1="216" y1="324" x2="240" y2="324" stroke="#8b949e" stroke-width="1.2" marker-end="url(#architecture-dark-arrow)"/>
+  <text x="248" y="328" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">提供词表和背景</text>
+
+  <line x1="344" y1="324" x2="368" y2="324" stroke="#8b949e" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#architecture-dark-arrow)"/>
+  <text x="376" y="328" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">出错或拒答时才走</text>
+
+  <rect x="608" y="317" width="16" height="12" rx="2" fill="#e6edf3" fill-opacity="0.03" stroke="#30363d" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="632" y="328" fill="#8b949e" font-size="12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">有缓存，重跑时跳过</text>
+</svg>
